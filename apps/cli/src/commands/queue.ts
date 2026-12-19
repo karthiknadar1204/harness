@@ -57,7 +57,7 @@ export async function queueTurn(command: QueueCommand) {
   checkTrust(workspace.root, command.trustRoot);
   const settings = await loadSettings();
   if (process.stdin.isTTY) process.stderr.write("Ask prompt to save locally: ");
-  const submission = submissionFor(command, await readPrompt());
+  const submission = submissionFor(command, await readPrompt(Bun.stdin.stream()));
   const { account, catalogue, allowedModels, preference } = await modelSource(
     settings.profile,
     command.account,

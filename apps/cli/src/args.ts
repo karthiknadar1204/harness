@@ -128,20 +128,28 @@ function parseQueue(args: string[]): Command {
   };
 }
 
+function execArguments(args: string[]) {
+  try {
+    return parseArgs({
+      args,
+      tokens: true,
+      allowPositionals: true,
+      options: {
+        help: { type: "boolean", short: "h" },
+        cwd: { type: "string", short: "c" },
+        "trust-root": { type: "string" },
+        "request-id": { type: "string" },
+        account: { type: "boolean" },
+        json: { type: "boolean" },
+      },
+    });
+  } catch {
+    throw new Error("Invalid exec arguments. Use -- before a prompt beginning with a dash.");
+  }
+}
+
 function parseExec(args: string[]): Command {
-  const { values, positionals, tokens } = parseArgs({
-    args,
-    tokens: true,
-    allowPositionals: true,
-    options: {
-      help: { type: "boolean", short: "h" },
-      cwd: { type: "string", short: "c" },
-      "trust-root": { type: "string" },
-      "request-id": { type: "string" },
-      account: { type: "boolean" },
-      json: { type: "boolean" },
-    },
-  });
+  const { values, positionals, tokens } = execArguments(args);
   if (values.help) return { kind: "help" };
   rejectDuplicates(tokens);
   const [input] = positionals;

@@ -5,10 +5,10 @@ export function requireTrustedRoot(root: string, supplied: string | undefined) {
     throw new Error("--trust-root must match the exact canonical project root.");
 }
 
-export async function readPrompt() {
+export async function readPrompt(stream: AsyncIterable<Uint8Array>) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let text = "";
-  for await (const chunk of Bun.stdin.stream()) {
+  for await (const chunk of stream) {
     const end = process.stdin.isTTY ? chunk.indexOf(10) : -1;
     text += decoder.decode(end < 0 ? chunk : chunk.subarray(0, end + 1), { stream: true });
     if (text.length > maxPromptLength + 2)

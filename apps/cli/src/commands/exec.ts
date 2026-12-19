@@ -1,12 +1,38 @@
-import { commandInputSchema } from "@repo/contracts/events";
+import { stopEvents } from "@repo/agent";
+import { type CommandEvents, commandInputSchema } from "@repo/contracts/events";
 import { maxPromptLength } from "@repo/contracts/operations";
 import { discoverWorkspace } from "@repo/workspace";
 import type { ExecCommand } from "../args.ts";
 import { renderResult } from "../render/command.ts";
 import { jsonLines } from "../render/jsonl.ts";
 import { loadSettings } from "../settings.ts";
+import { processSignals, type StopCode } from "../terminal/signals.ts";
 import { readPrompt, requireTrustedRoot } from "./input.ts";
 import { openController } from "./registry.ts";
+
+async function writeResult(events: CommandEvents, json: boolean) {
+  const code = events[2].exitCode;
+  const output = json || code === 0 ? Bun.stdout : Bun.stderr;
+  const text = json ? jsonLines(events) : `${renderResult(events[1])}\n`;
+  try {
+    await Bun.write(output, text);
+    return code;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EPIPE") return 141;
+    throw error;
+  }
+}
+
+async function readPipe() {
+  let stopped: StopCode | undefined;
+  using _signals = processSignals((code) => {
+    if (stopped !== undefined) return;
+    stopped = code;
+    process.stdin.destroy();
+  });
+  const text = await readPrompt(process.stdin).catch(() => null);
+  return stopped ?? text;
+}
 
 export async function runExec(command: ExecCommand) {
   const workspace = await discoverWorkspace(command.cwd);
@@ -15,7 +41,8 @@ export async function runExec(command: ExecCommand) {
     process.stderr.write("Pipe input to exec - or supply a prompt argument.\n");
     return 2;
   }
-  const raw = command.input === "-" ? await readPrompt().catch(() => null) : command.input;
+  const raw = command.input === "-" ? await readPipe() : command.input;
+  if (typeof raw === "number") return writeResult(stopEvents(command.requestId, raw), command.json);
   const input = commandInputSchema.safeParse(raw);
   if (!input.success) {
     process.stderr.write(
@@ -26,8 +53,5 @@ export async function runExec(command: ExecCommand) {
   const settings = await loadSettings();
   using controller = await openController({ workspace, settings, managed: command.account });
   const events = controller.execute(input.data, command.requestId);
-  const code = events[2].exitCode;
-  if (command.json) process.stdout.write(jsonLines(events));
-  else (code === 0 ? process.stdout : process.stderr).write(`${renderResult(events[1])}\n`);
-  return code;
+  return writeResult(events, command.json);
 }

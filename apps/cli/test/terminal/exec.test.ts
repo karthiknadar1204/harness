@@ -24,7 +24,18 @@ function fixture() {
     return { exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
   }
 
+  function pipe(action: "disconnect" | "interrupt", args: string[]) {
+    const driver = join(import.meta.dir, "pipe-driver.py");
+    return Bun.spawnSync(["python3", "-I", driver, action, executable, "exec", ...args], {
+      cwd: root,
+      env: { HOME: home, PATH: process.env.PATH },
+      stdin: "ignore",
+      timeout: 6000,
+    });
+  }
+
   return {
+    pipe,
     root,
     alias,
     trust,
@@ -140,4 +151,39 @@ test("exec rejects malformed arguments and invalid input before dispatch", () =>
   expect(account.exitCode).toBe(1);
   expect(account.stdout).toBe("");
   expect(account.stderr).toContain("HARNESS_URL");
+});
+
+test("a malformed option cannot echo a private prompt", () => {
+  using terminal = fixture();
+  const result = terminal.exec([...terminal.trust, "--json", "--private-input"], null);
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout + result.stderr).not.toContain("private-input");
+});
+
+test("a disconnected script can recover its committed result without repeating the change", () => {
+  using terminal = fixture();
+  const args = [...terminal.trust, "--json", "--request-id", "disconnect", "/new"];
+  const closed = terminal.pipe("disconnect", args);
+  expect(closed.exitCode).toBe(141);
+  expect(closed.stderr.toString()).toBe("");
+  const current = events(terminal.exec([...terminal.trust, "--json", "/status"], null))[1];
+  if (current.type !== "status") throw new Error(current.type);
+  const original = events(terminal.exec(args, null))[1];
+  if (original.type !== "message") throw new Error(original.type);
+  expect(original.text).toContain(current.conversationId);
+});
+
+test("interrupting piped input emits one final result without saving the unfinished prompt", () => {
+  using terminal = fixture();
+  const args = [...terminal.trust, "--json", "--request-id", "interrupt", "-"];
+  const child = terminal.pipe("interrupt", args);
+  expect(child.stderr.toString()).toBe("");
+  expect(child.exitCode).toBe(130);
+  const stdout = child.stdout.toString();
+  expect(stdout).not.toContain("private unfinished");
+  const cancelled = events({ exitCode: child.exitCode, stdout });
+  expect(cancelled[0]).toMatchObject({ requestId: "interrupt", command: "cancel" });
+  expect(cancelled[2].outcome).toBe("cancelled");
+  expect(existsSync(terminal.state)).toBe(false);
+  expect(terminal.exec(args, "/status\n").exitCode).toBe(0);
 });
