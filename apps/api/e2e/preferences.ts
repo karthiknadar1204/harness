@@ -151,6 +151,14 @@ export async function checkPreferences(scenario: Scenario) {
   ]);
   expect(sessions.rows).toHaveLength(3);
 
+  const unavailable = await terminal.setPreference("unknown/missing", key);
+  expect(unavailable.exit).toBe(1);
+  expect(unavailable.stderr).toContain("unavailable");
+  const restricted = await terminal.setPreference("openai/gpt-5-mini", key);
+  expect(restricted.exit).toBe(1);
+  expect(restricted.stderr).toContain("restricted");
+  expect(await read(terminal)).toBeNull();
+  expect(await operation(scenario, key)).toEqual([]);
   const [left, right] = await Promise.all([
     save(terminal, firstModel, key),
     save(second, firstModel, key),
@@ -201,4 +209,13 @@ export async function checkPreferences(scenario: Scenario) {
   );
   expect(saved.rows).toEqual([{ model_id: secondModel, revision: 2 }]);
   await checkSelection(second);
+  await db.$client.query(
+    "UPDATE operations SET finished_at = clock_timestamp() - interval '8 days' WHERE id = $1",
+    [left.operationId],
+  );
+  const expired = await terminal.setPreference(firstModel, key);
+  expect(expired.exit).toBe(1);
+  expect(expired.stderr).toContain("expired");
+  expect(expired.stderr).not.toContain("Retry the same");
+  expect(await read(terminal)).toEqual(latest);
 }

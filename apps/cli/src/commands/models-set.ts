@@ -7,10 +7,11 @@ import {
   reservePreference,
 } from "@repo/session";
 import type { PreferenceCommand } from "../args.ts";
-import { PreferenceRejected } from "../auth/preferences.ts";
 import { verifiedSession } from "../auth/session.ts";
 import { diagnostic } from "../render.ts";
 import { loadSettings } from "../settings.ts";
+
+const expired = "The seven-day retry window for this request expired.";
 
 function describe(preference: Preference) {
   return `${preference.modelId} (revision ${preference.revision})`;
@@ -35,20 +36,20 @@ export async function runPreference(command: PreferenceCommand) {
     if (!("receipt" in claim)) {
       if (claim.kind === "conflict")
         throw new Error("Request ID conflict. This key was used for different input.");
-      throw new Error("The seven-day retry window for this request expired.");
+      throw new Error(expired);
     }
     if (!command.requestId && process.stderr.isTTY) process.stderr.write(`Request ID  ${key}\n`);
-    const { receipt, replayed } = await session
-      .setPreference(modelId, key)
-      .catch((error: unknown) => {
-        if (error instanceof PreferenceRejected) {
-          discardRejectedPreference(db, { scope, id: claim.receipt.id });
-          throw error;
-        }
-        throw new Error(
-          `${diagnostic(error)} Retry the same model and account with --request-id ${key}.`,
-        );
-      });
+    const outcome = await session.setPreference(modelId, key).catch((error: unknown) => {
+      throw new Error(
+        `${diagnostic(error)} Retry the same model and account with --request-id ${key}.`,
+      );
+    });
+    if (outcome.kind === "expired") throw new Error(expired);
+    if (outcome.kind === "rejected") {
+      discardRejectedPreference(db, { scope, id: claim.receipt.id });
+      throw new Error(outcome.message);
+    }
+    const { receipt, replayed } = outcome;
     const revision = Number(receipt.resultId);
     const saved = { requestId: key, operationId: receipt.id, modelId, revision, replayed };
     let current: Preference | null;
