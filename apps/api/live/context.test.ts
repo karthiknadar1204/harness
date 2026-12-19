@@ -89,11 +89,13 @@ async function checkout(project: string) {
     );
 }
 
-async function checkContext(terminal: Terminal) {
-  const checksum = await checkout(terminal.project);
-  const before = await checksum();
-  const args = ["exec", "--trust-root", terminal.project, "--context", "--model", managedModel];
-  async function submit(key: string, input: string) {
+function contextArgs(terminal: Terminal) {
+  return ["exec", "--trust-root", terminal.project, "--context", "--model", managedModel];
+}
+
+function submitTo(terminal: Terminal) {
+  const args = contextArgs(terminal);
+  return async function submit(key: string, input: string) {
     const res = await terminal.capture(
       [...args, "--request-id", key, input],
       terminal.origin,
@@ -106,7 +108,13 @@ async function checkContext(terminal: Terminal) {
       );
     }
     return res.stdout;
-  }
+  };
+}
+
+async function checkContext(terminal: Terminal) {
+  const checksum = await checkout(terminal.project);
+  const before = await checksum();
+  const submit = submitTo(terminal);
   const question =
     "Where does the receipt total come from? Identify the money formatter, its caller and a test that directly imports and exercises the formatter. Cite each source.";
   const answer = await submit("ask-1", question);
@@ -129,7 +137,7 @@ async function checkContext(terminal: Terminal) {
   await Bun.write(join(terminal.project, "src/money.js"), "export const formatCents = String;");
   const replay = await terminal.capture(
     [
-      ...args,
+      ...contextArgs(terminal),
       "--request-id",
       "plan-1",
       "Plan a change to always format cents with two digits in the receipt total. Include tests and risks.",
@@ -140,47 +148,101 @@ async function checkContext(terminal: Terminal) {
   expect(replay.exit).toBe(1);
   expect(replay.stderr).toContain("verify");
 }
+
+async function checkCode(terminal: Terminal) {
+  const checksum = await checkout(terminal.project);
+  const before = await checksum();
+  const submit = submitTo(terminal);
+  expect(await submit("mode-code", "/mode code")).toContain("Code");
+  const prompt =
+    "Change src/money.js so formatCents prints $10.05 for 1005 cents. Propose just the small one-line change to the existing return statement. Keep the tests unchanged.";
+  const answer = await submit("price", prompt);
+  expect(answer).toContain("Proposed changes only.");
+  expect(answer).toContain("/apply price");
+  expect(await submit("price", prompt)).toBe(answer);
+  const blocked = await terminal.execProject("account", "no-terminal", "/apply price");
+  expect(blocked.exit).toBe(1);
+  expect(await checksum()).toBe(before);
+  const approve = [{ expect: "Approve once" }, { send: "y" }];
+  const apply = await terminal.interact([
+    { send: "/apply price\r" },
+    { expect: "src/money.js" },
+    ...approve,
+    { expect: "Applied" },
+    { send: "/diff\r" },
+    { expect: "src/money.js" },
+  ]);
+  expect(apply.stderr).toBe("");
+  expect(apply.exit).toBe(0);
+  expect(await checksum()).not.toBe(before);
+  const undo = await terminal.interact([
+    { send: "/undo\r" },
+    ...approve,
+    { expect: "Undone" },
+    { send: "/undo\r" },
+    { expect: "Already undone" },
+  ]);
+  expect(undo.stderr).toBe("");
+  expect(undo.exit).toBe(0);
+  expect(await checksum()).toBe(before);
+}
+
+async function runLive(check: (terminal: Terminal) => Promise<void>) {
+  const apiKey = process.env.AI_GATEWAY_API_KEY;
+  if (!apiKey) throw new Error("Gateway key required.");
+  const database = await createTestDatabase();
+  const { db } = database;
+  try {
+    await migrateAccounts(db);
+    const router = new Hono();
+    const server = listen(router, 0);
+    try {
+      const origin = server.url.origin;
+      const { auth, signIn } = await testAccounts(db, origin);
+      const account = await signIn("context");
+      router.route(
+        "/",
+        createApp({
+          auth,
+          db,
+          generation: { apiKey, dailyLimitUsd: "0.10", requestsPerMinute: 14 },
+        }),
+      );
+      const terminal = await createTerminal(origin);
+      try {
+        await approveTerminal(terminal, account.headers);
+        await check(terminal);
+        const { rows } = await db.$client.query<{ n: number }>(
+          "SELECT COUNT(*)::int AS n FROM operation_attempts",
+        );
+        return rows[0]?.n ?? 0;
+      } finally {
+        await terminal.close();
+      }
+    } finally {
+      await server.stop(true);
+    }
+  } finally {
+    await database.close();
+  }
+}
+
 test.skipIf(process.env.HARNESS_LIVE_CONTEXT !== "1")(
   "Ask and Plan use verified source ranges, replay and leave the checkout unchanged",
   async () => {
-    const apiKey = process.env.AI_GATEWAY_API_KEY;
-    if (!apiKey) throw new Error("Gateway key required.");
-    const database = await createTestDatabase();
-    const { db } = database;
-    try {
-      await migrateAccounts(db);
-      const router = new Hono();
-      const server = listen(router, 0);
-      try {
-        const origin = server.url.origin;
-        const { auth, signIn } = await testAccounts(db, origin);
-        const account = await signIn("context");
-        router.route(
-          "/",
-          createApp({
-            auth,
-            db,
-            generation: { apiKey, dailyLimitUsd: "0.10", requestsPerMinute: 14 },
-          }),
-        );
-        const terminal = await createTerminal(origin);
-        try {
-          await approveTerminal(terminal, account.headers);
-          await checkContext(terminal);
-          const { rows } = await db.$client.query(
-            "SELECT COUNT(*)::int AS n FROM operation_attempts",
-          );
-          expect(rows[0].n).toBeGreaterThanOrEqual(4);
-          expect(rows[0].n).toBeLessThanOrEqual(12);
-        } finally {
-          await terminal.close();
-        }
-      } finally {
-        await server.stop(true);
-      }
-    } finally {
-      await database.close();
-    }
+    const attempts = await runLive(checkContext);
+    expect(attempts).toBeGreaterThanOrEqual(4);
+    expect(attempts).toBeLessThanOrEqual(12);
   },
   360000,
+);
+
+test.skipIf(process.env.HARNESS_LIVE_CODE !== "1")(
+  "Code replays a real proposal, requires approval and restores the checkout across CLI restarts",
+  async () => {
+    const attempts = await runLive(checkCode);
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    expect(attempts).toBeLessThanOrEqual(6);
+  },
+  180000,
 );

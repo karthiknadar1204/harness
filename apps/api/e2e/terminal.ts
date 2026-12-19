@@ -19,8 +19,8 @@ export async function createTerminal(origin: string) {
     Bun.write(settings, JSON.stringify({ profile, profiles: { [profile]: { model } } }));
   await selectProfile(profile);
 
-  function run(args: string[], service: string, input: string | null) {
-    return Bun.spawn([executable, ...args], {
+  function launch(args: string[], service: string, input: string | null) {
+    return Bun.spawn(args, {
       cwd: project,
       env: {
         HOME: process.env.HOME,
@@ -39,8 +39,33 @@ export async function createTerminal(origin: string) {
     });
   }
 
-  async function capture(args: string[], service: string, input: string | null) {
-    const child = run(args, service, input);
+  function run(args: string[], service: string, input: string | null) {
+    return launch([executable, ...args], service, input);
+  }
+
+  function capture(args: string[], service: string, input: string | null) {
+    return collect(run(args, service, input));
+  }
+
+  function interact(actions: ({ send: string } | { expect: string })[]) {
+    const driver = resolve(import.meta.dir, "../../cli/test/terminal/pty-driver.py");
+    return collect(
+      launch(
+        ["python3", "-I", "-X", "utf8", driver, executable, "--account"],
+        origin,
+        JSON.stringify([
+          { expect: "Trust this directory" },
+          { send: "yes\r" },
+          { expect: "/help" },
+          ...actions,
+          { send: "/exit\r" },
+          { expect: "Goodbye." },
+        ]),
+      ),
+    );
+  }
+
+  async function collect(child: ReturnType<typeof run>) {
     const [exit, stdout, stderr] = await Promise.all([
       child.exited,
       new Response(child.stdout).text(),
@@ -119,6 +144,7 @@ export async function createTerminal(origin: string) {
 
   return {
     capture,
+    interact,
     project,
     exec,
     execProject,
