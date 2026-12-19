@@ -1,4 +1,4 @@
-import { stopEvents } from "@repo/agent";
+import { commandEvents, stopEvents } from "@repo/agent";
 import { type CommandEvents, commandInputSchema } from "@repo/contracts/events";
 import { maxPromptLength } from "@repo/contracts/operations";
 import { discoverWorkspace } from "@repo/workspace";
@@ -8,12 +8,17 @@ import { jsonLines } from "../render/jsonl.ts";
 import { loadSettings } from "../settings.ts";
 import { processSignals, type StopCode } from "../terminal/signals.ts";
 import { readPrompt, requireTrustedRoot } from "./input.ts";
-import { openController } from "./registry.ts";
+import { type Controller, openController } from "./registry.ts";
+import { streamOutput } from "./stream.ts";
 
-async function writeResult(events: CommandEvents, json: boolean) {
+async function writeResult(
+  events: CommandEvents,
+  json: boolean,
+  inference: ReturnType<Controller["inference"]>,
+) {
   const code = events[2].exitCode;
   const output = json || code === 0 ? Bun.stdout : Bun.stderr;
-  const text = json ? jsonLines(events) : `${renderResult(events[1])}\n`;
+  const text = json ? jsonLines(events) : `${renderResult(events[1], inference)}\n`;
   try {
     await Bun.write(output, text);
     return code;
@@ -42,7 +47,8 @@ export async function runExec(command: ExecCommand) {
     return 2;
   }
   const raw = command.input === "-" ? await readPipe() : command.input;
-  if (typeof raw === "number") return writeResult(stopEvents(command.requestId, raw), command.json);
+  if (typeof raw === "number")
+    return writeResult(stopEvents(command.requestId, raw), command.json, null);
   const input = commandInputSchema.safeParse(raw);
   if (!input.success) {
     process.stderr.write(
@@ -56,7 +62,23 @@ export async function runExec(command: ExecCommand) {
     settings,
     managed: command.account,
     identity: null,
+    provider: command.provider,
   });
+  if (input.data.trim() === "/usage") {
+    const text = await controller.usage(controller.readState(), AbortSignal.timeout(15000));
+    return writeResult(
+      commandEvents(
+        command.requestId,
+        "usage",
+        { type: "message", text },
+        { outcome: "success", exitCode: 0 },
+      ),
+      command.json,
+      controller.inference(),
+    );
+  }
+  if (controller.inference() && !input.data.trimStart().startsWith("/"))
+    return await streamOutput(controller, command, input.data);
   const { events } = controller.execute(input.data, command.requestId, null);
-  return writeResult(events, command.json);
+  return await writeResult(events, command.json, controller.inference());
 }

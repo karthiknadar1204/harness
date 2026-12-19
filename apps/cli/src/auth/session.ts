@@ -1,3 +1,4 @@
+import { managedProvider } from "@repo/models/provider";
 import { accountOrigin, currentAccount, managedCatalogue } from "./api.ts";
 import { credentials } from "./credentials.ts";
 import { preferenceClient } from "./preferences.ts";
@@ -14,6 +15,7 @@ export function profileSession(profile: string) {
       return {
         account,
         error: null,
+        provider: managedProvider(origin, token),
         models: () => managedCatalogue(origin, token),
         ...preferenceClient(origin, token),
       };

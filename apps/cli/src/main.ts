@@ -3,8 +3,10 @@ import { runAccountCommand } from "./commands/account.ts";
 import { runExec } from "./commands/exec.ts";
 import { listModels } from "./commands/models.ts";
 import { runPreference } from "./commands/models-set.ts";
+import { providerCommand } from "./commands/provider.ts";
 import { queueTurn } from "./commands/queue.ts";
 import { diagnostic, helpText, versionText } from "./render.ts";
+import { loadSettings } from "./settings.ts";
 import { start } from "./startup.ts";
 
 async function main(args: string[]): Promise<number> {
@@ -16,7 +18,12 @@ async function main(args: string[]): Promise<number> {
     return 2;
   }
 
-  if (command.kind === "start") return start(command.cwd, command.account);
+  if (command.kind === "start") return start(command.cwd, command.account, command.provider);
+  if (command.kind === "provider") {
+    const { profile } = await loadSettings();
+    process.stdout.write(`${await providerCommand(command.action, profile)}\n`);
+    return 0;
+  }
   if (command.kind === "models") return listModels(command);
   if (command.kind === "models-set" || command.kind === "models-get") return runPreference(command);
   if (command.kind === "exec") return runExec(command);

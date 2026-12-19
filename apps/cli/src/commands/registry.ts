@@ -1,9 +1,11 @@
 import { basename, dirname } from "node:path";
 import {
   type CommandContext,
+  ConversationChanged,
   commandStatus,
   failedCommand,
   runCommand,
+  runGeneration,
   stopEvents,
 } from "@repo/agent";
 import type { CommandEvents, CommandState } from "@repo/contracts/events";
@@ -13,20 +15,40 @@ import { commitCommand, openJournal, readCommandState, recentInputs } from "@rep
 import { registerWorkspace, type Workspace } from "@repo/workspace";
 import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
+import { type ProviderChoice, resolveProvider } from "./provider.ts";
 import { localTools, toolName } from "./tools.ts";
+import { usageReport } from "./usage.ts";
 
 type Options = {
   workspace: Workspace;
   settings: Awaited<ReturnType<typeof loadSettings>>;
   managed: boolean;
+  provider: ProviderChoice | undefined;
   identity: string | null;
 };
 export type Controller = Awaited<ReturnType<typeof openController>>;
 
-export class ConversationChanged extends Error {}
+export { ConversationChanged };
 
-export async function openController({ workspace, settings, managed, identity }: Options) {
-  const { account, access, catalogue, source } = await modelSource(settings.profile, managed);
+export async function openController({
+  workspace,
+  settings,
+  managed,
+  identity,
+  provider: choice,
+}: Options) {
+  const {
+    account,
+    access,
+    catalogue,
+    source,
+    provider: managedConnection,
+  } = await modelSource(settings.profile, managed);
+  const provider = await resolveProvider(choice, settings.profile, managedConnection);
+  const destination =
+    choice?.kind === "local"
+      ? new URL(choice.baseUrl).origin
+      : (account?.origin ?? "https://api.openai.com");
   const { root, profile, worktreeId } = await registerWorkspace({ workspace, ...settings });
   const scope = { kind: "project", account, profile, worktreeId } as const;
   const db = await openJournal({ stateDir: settings.stateDir, root, scope });
@@ -69,6 +91,14 @@ export async function openController({ workspace, settings, managed, identity }:
                 "Conversation changed in another terminal. Review before submitting again.",
               );
             }
+            if (choice?.modelId && /^\/model(?:\s|$)/.test(input.trim()))
+              return {
+                state,
+                events: failedCommand(
+                  key,
+                  "Model pinned by --model. Restart without --model to change it.",
+                ),
+              };
             return runCommand({ context, state, input, requestId: key });
           },
         });
@@ -96,6 +126,23 @@ export async function openController({ workspace, settings, managed, identity }:
 
   return {
     execute,
+    inference: () => (choice ? { kind: choice.kind, modelId: choice.modelId } : null),
+    usage: (state: CommandState, signal: AbortSignal) =>
+      usageReport(db, state.conversationId, provider, signal),
+    generate(prompt: string, key: OperationKey, state: CommandState, signal: AbortSignal) {
+      if (!provider || !choice) throw new Error("Select a provider before starting inference.");
+      return runGeneration({
+        db,
+        provider,
+        context,
+        explicit: choice.modelId,
+        destination,
+        prompt,
+        key,
+        state,
+        signal,
+      });
+    },
     tool,
     interrupt,
     readState: () => readCommandState(db),

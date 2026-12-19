@@ -2,6 +2,8 @@ import { parseArgs } from "node:util";
 
 import { type ModelId, modelIdSchema } from "@repo/contracts/models";
 import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
+import { localProvider } from "@repo/models/provider";
+import type { ProviderAction, ProviderChoice } from "./commands/provider.ts";
 
 export type AccountAction = "login" | "whoami" | "logout";
 
@@ -22,6 +24,7 @@ export type ExecCommand = {
   requestId: OperationKey;
   json: boolean;
   account: boolean;
+  provider?: ProviderChoice;
   input: string;
 };
 
@@ -43,7 +46,56 @@ export type Command =
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "account"; action: AccountAction }
-  | { kind: "start"; cwd: string; account: boolean };
+  | { kind: "provider"; action: ProviderAction }
+  | { kind: "start"; cwd: string; account: boolean; provider?: ProviderChoice };
+
+const providerOptions = {
+  provider: { type: "string" },
+  model: { type: "string" },
+  "base-url": { type: "string" },
+  account: { type: "boolean" },
+} as const;
+
+function selection(values: {
+  provider?: string | undefined;
+  model?: string | undefined;
+  "base-url"?: string | undefined;
+  account?: boolean | undefined;
+}): { account: boolean; provider?: ProviderChoice } {
+  const kind = values.provider ?? (values.model !== undefined ? "managed" : undefined);
+  const baseUrl = values["base-url"];
+  if (kind !== "local" && baseUrl !== undefined)
+    throw new Error("--base-url requires --provider local.");
+  if (kind === undefined) return { account: values.account ?? false };
+  const model = modelIdSchema.optional().safeParse(values.model);
+  if (!model.success) throw new Error("--model requires an interactive creator/model ID.");
+  const modelId = model.data ?? null;
+  if (kind === "managed") {
+    if (modelId?.startsWith("local/")) throw new Error("Local models require --provider local.");
+    return { account: true, provider: { kind, modelId } };
+  }
+  if (values.account) throw new Error("--account supports only the managed provider.");
+  if (kind === "direct") {
+    if (!modelId?.startsWith("openai/"))
+      throw new Error("Direct inference requires --model openai/MODEL.");
+    return { account: false, provider: { kind, modelId } };
+  }
+  if (kind !== "local") throw new Error("Use --provider managed, direct or local.");
+  if (!modelId?.startsWith("local/") || !baseUrl)
+    throw new Error("Local inference requires --model local/MODEL and --base-url.");
+  localProvider(baseUrl);
+  return { account: false, provider: { kind, modelId, baseUrl } };
+}
+
+function parseProvider(args: string[]): Command {
+  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) return { kind: "help" };
+  const [action, provider] = args;
+  if (args.length !== 2 || provider !== "direct" || (action !== "set" && action !== "clear"))
+    throw new Error(
+      "Use harness provider set direct or harness provider clear direct. Pipe keys through standard input.",
+    );
+  return { kind: "provider", action };
+}
 
 function rejectDuplicates(tokens: NonNullable<ReturnType<typeof parseArgs>["tokens"]>) {
   const options = new Set<string>();
@@ -139,7 +191,7 @@ function execArguments(args: string[]) {
         cwd: { type: "string", short: "c" },
         "trust-root": { type: "string" },
         "request-id": { type: "string" },
-        account: { type: "boolean" },
+        ...providerOptions,
         json: { type: "boolean" },
       },
     });
@@ -166,7 +218,7 @@ function parseExec(args: string[]): Command {
     cwd: values.cwd ?? process.cwd(),
     trustRoot: values["trust-root"],
     json: values.json ?? false,
-    account: values.account ?? false,
+    ...selection(values),
     requestId: key.data,
     input,
   };
@@ -174,6 +226,7 @@ function parseExec(args: string[]): Command {
 
 export function parseCommand(args: string[]): Command {
   if (args[0] === "exec") return parseExec(args.slice(1));
+  if (args[0] === "provider") return parseProvider(args.slice(1));
   if (args[0] === "models") return parseModels(args.slice(1));
   if (args[0] === "queue") return parseQueue(args.slice(1));
   const { values, positionals, tokens } = parseArgs({
@@ -184,7 +237,7 @@ export function parseCommand(args: string[]): Command {
     options: {
       help: { type: "boolean", short: "h" },
       version: { type: "boolean", short: "v" },
-      account: { type: "boolean" },
+      ...providerOptions,
       cwd: { type: "string", short: "c" },
     },
   });
@@ -196,11 +249,11 @@ export function parseCommand(args: string[]): Command {
     if (action !== "login" && action !== "whoami" && action !== "logout") {
       throw new Error("Unknown command.");
     }
-    if (values.account || values.cwd !== undefined || positionals.length !== 1) {
+    if (Object.keys(values).length > 0 || positionals.length !== 1) {
       throw new Error(`harness ${action} takes no arguments.`);
     }
     return { kind: "account", action };
   }
   if (values.cwd === "") throw new Error("--cwd requires a directory.");
-  return { kind: "start", cwd: values.cwd ?? process.cwd(), account: values.account ?? false };
+  return { kind: "start", cwd: values.cwd ?? process.cwd(), ...selection(values) };
 }

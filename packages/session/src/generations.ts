@@ -27,7 +27,7 @@ export type GenerationInput = {
   selection: ModelSelection | null;
 };
 export type GenerationLease = { callId: OperationKey; turn: Attempt; step: Attempt };
-const leaseMs = 120000;
+const leaseMs = 180000;
 export function beginGeneration(db: Database, input: GenerationInput) {
   const { state, prompt, connection, destination, selection } = input;
   const key = operationKeySchema.parse(input.key);

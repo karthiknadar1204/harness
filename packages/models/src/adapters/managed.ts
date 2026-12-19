@@ -190,7 +190,7 @@ export function managedProvider(origin: string, token: string): ManagedProvider 
     reattach(callId, afterSeq, signal, digest) {
       return receive({ callId, afterSeq, digest }, null, signal);
     },
-    status: (id, signal) => lookup(id, signal, undefined),
+    status: (id, signal, digest) => lookup(id, signal, digest),
     async usage(signal) {
       try {
         const response = await request("usage", {

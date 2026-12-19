@@ -179,7 +179,15 @@ export function appendGeneration(
         row.deadline <= Date.now()
       )
         throw new Error("Stale generation writer.");
-    } else if (row.connection !== "managed" || row.status !== "uncertain")
+    } else if (
+      row.connection !== "managed" ||
+      !["uncertain", "succeeded"].includes(row.status) ||
+      db
+        .query(
+          "SELECT 1 FROM generation_events WHERE call_id=? AND sequence=? AND json_extract(event,'$.type') IN ('finish','error')",
+        )
+        .get(callId, row.seq)
+    )
       throw new Error("This generation cannot be reattached.");
     if (
       (seq === 1 && event.type !== "start" && event.type !== "error") ||
@@ -193,7 +201,7 @@ export function appendGeneration(
       fingerprint(event),
     ]);
     db.run(
-      `UPDATE generations SET last_seq=?,output_bytes=output_bytes+?,generation_id=COALESCE(?,generation_id),usage=COALESCE(?,usage),updated_at=? WHERE call_id=?`,
+      `UPDATE generations SET last_seq=?,output_bytes=output_bytes+?,generation_id=COALESCE(?,generation_id),usage=COALESCE(usage,?),updated_at=? WHERE call_id=?`,
       [
         seq,
         Buffer.byteLength(data),
@@ -203,6 +211,9 @@ export function appendGeneration(
         callId,
       ],
     );
+    if (event.type === "error" && event.code === "uncertain" && lease) {
+      db.run("UPDATE generations SET remote_status='uncertain' WHERE call_id=?", [callId]);
+    }
     if (event.type === "finish" || event.type === "error") {
       const status =
         event.type === "finish" ? "succeeded" : event.code === "cancelled" ? "cancelled" : "failed";
@@ -214,4 +225,5 @@ export function appendGeneration(
       }
     }
   });
+  return event;
 }

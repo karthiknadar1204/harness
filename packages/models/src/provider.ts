@@ -7,7 +7,11 @@ import type { OperationKey } from "@repo/contracts/operations";
 
 type Provider = {
   stream(request: GenerationRequest, signal: AbortSignal): AsyncIterable<GenerationEvent>;
-  status(callId: OperationKey, signal: AbortSignal): Promise<GenerationStatus | null>;
+  status(
+    callId: OperationKey,
+    signal: AbortSignal,
+    digest?: string,
+  ): Promise<GenerationStatus | null>;
   usage(signal: AbortSignal): Promise<GenerationStatus[]>;
 };
 

@@ -71,24 +71,35 @@ export function modelChoices(context: ModelContext, mode: AgentMode, now: number
   }));
 }
 
-export function activeModel(context: ModelContext, state: CommandState, now: number) {
+export function resolveModel(
+  context: ModelContext,
+  state: CommandState,
+  explicit: ModelId | null,
+  now: number,
+) {
   const { access, profileModel, catalogue } = context;
   const preferred = access.kind === "managed" ? access.preference : null;
   const choices = modelChoices(context, state.mode, now);
   const allowedModels = new Set(
     choices.filter((item) => !disabledReason(item)).map((item) => item.id),
   );
+  return selectModel({
+    catalogue,
+    explicit,
+    conversation: state.modelId,
+    profile: profileModel,
+    account: preferred ? { enabled: true, modelId: preferred } : null,
+    connection: access.kind,
+    allowedModels,
+    now,
+  });
+}
+export function activeModel(context: ModelContext, state: CommandState, now: number) {
+  const { access, profileModel } = context;
+  const preferred = access.kind === "managed" ? access.preference : null;
+  const choices = modelChoices(context, state.mode, now);
   try {
-    const selection = selectModel({
-      catalogue,
-      explicit: null,
-      conversation: state.modelId,
-      profile: profileModel,
-      account: preferred ? { enabled: true, modelId: preferred } : null,
-      connection: access.kind,
-      allowedModels,
-      now,
-    });
+    const selection = resolveModel(context, state, null, now);
     return { model: selectionReceipt(selection), modelIssue: null };
   } catch {
     const id = state.modelId ?? profileModel ?? preferred;

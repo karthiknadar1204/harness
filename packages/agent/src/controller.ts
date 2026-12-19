@@ -30,6 +30,7 @@ const modes = { ask: "Ask", plan: "Plan", code: "Code" } satisfies Record<AgentM
 const commands = {
   help: "/help           Show these commands",
   status: "/status         Show project, account, model and context limits",
+  usage: "/usage          Show recent calls and charges for this conversation",
   model: "/model [id]     Browse models or select one for this conversation",
   mode: "/mode [name]    Show the mode or choose ask, plan or code",
   new: "/new            Start a new conversation in Ask mode",

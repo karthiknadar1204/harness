@@ -118,6 +118,8 @@ export async function createTerminal(origin: string) {
   }
 
   return {
+    capture,
+    project,
     exec,
     execProject,
     login,

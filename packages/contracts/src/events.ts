@@ -14,6 +14,7 @@ export type CommandState = z.infer<typeof commandStateSchema>;
 const commandSchema = z.enum([
   "help",
   "status",
+  "usage",
   "mode",
   "model",
   "new",

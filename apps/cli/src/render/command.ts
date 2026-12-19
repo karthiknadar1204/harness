@@ -1,5 +1,7 @@
 import { disabledReason } from "@repo/agent";
 import type { CommandEvents, CommandStatus, ModelChoice } from "@repo/contracts/events";
+import type { GenerationEvent } from "@repo/contracts/generations";
+import type { Controller } from "../commands/registry.ts";
 import { printable } from "../render.ts";
 import { ageLabel } from "./catalogue.ts";
 
@@ -14,9 +16,33 @@ export function modelLabel(item: ModelChoice) {
     return "Code compatibility unverified";
   return "Access unverified";
 }
-export function renderStatus(status: CommandStatus) {
+type Inference = ReturnType<Controller["inference"]>;
+type GenerationCode = Extract<GenerationEvent, { type: "error" }>["code"];
+
+const generationErrors = {
+  cancelled: "Cancelled.",
+  failed: "Generation failed. Check /usage for details.",
+  uncertain: "Generation outcome unknown. Check /usage before retrying.",
+  unavailable: "Inference unavailable. Check the provider and selected model.",
+  denied: "Generation denied. Check model access and account limits.",
+  conflict: "Request ID conflict. This key was used for different input.",
+  expired: "The retry window for this request expired.",
+  limit: "Generation limit reached. Check the prompt size and available budget.",
+} satisfies Record<GenerationCode, string>;
+
+export function generationError(code: GenerationCode) {
+  return generationErrors[code];
+}
+
+export function renderStatus(status: CommandStatus, inference: Inference) {
   const { model, catalogue } = status;
-  const budget = model?.budget;
+  const pinned = inference?.modelId;
+  const budget = pinned && model?.id !== pinned ? null : model?.budget;
+  const modelName = pinned
+    ? `${pinned} · --model`
+    : model
+      ? `${model.id} · ${model.source}`
+      : (status.modelIssue ?? "None");
   const fields: [string, string][] = [
     ["Project", status.project],
     ["Root", status.root],
@@ -26,7 +52,7 @@ export function renderStatus(status: CommandStatus) {
     ["Connection", status.connection],
     ["Conversation", status.conversationId],
     ["Mode", modeLabel(status.mode)],
-    ["Model", model ? `${model.id} · ${model.source}` : (status.modelIssue ?? "None")],
+    ["Model", modelName],
     [
       "Context",
       budget
@@ -37,14 +63,14 @@ export function renderStatus(status: CommandStatus) {
       "Catalogue",
       `${catalogue.count} models · ${catalogue.source} · age ${ageLabel(catalogue.ageMs)}`,
     ],
-    ["Inference", "Unavailable"],
+    ["Inference", inference?.kind ?? "Unavailable"],
   ];
   return fields.map(([key, value]) => `${key.padEnd(14)}${printable(value)}`).join("\n");
 }
-export function renderResult(event: CommandEvents[1]) {
+export function renderResult(event: CommandEvents[1], inference: Inference) {
   switch (event.type) {
     case "status":
-      return renderStatus(event);
+      return renderStatus(event, inference);
     case "message":
       return event.text.split("\n").map(printable).join("\n");
     case "models":

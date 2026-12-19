@@ -6,6 +6,7 @@ export async function modelSource(profile: string, managed: boolean) {
     const { catalogue, source } = await readCatalogue(cacheDirectory());
     return {
       account: null,
+      provider: null,
       access: { kind: "local" } as const,
       source,
       catalogue,
@@ -28,6 +29,7 @@ export async function modelSource(profile: string, managed: boolean) {
   );
   return {
     account: session.account,
+    provider: session.provider,
     catalogue,
     source,
     allowedModels,

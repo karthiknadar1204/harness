@@ -9,7 +9,7 @@ export const helpText = `Usage: harness [options]
        harness <command>
 
 Confirm your project to open the interactive terminal.
-Use /help, /status, /model, /mode, /new or /exit. Inference is unavailable.
+Use /help, /status, /model, /mode, /usage, /new or /exit.
 Enter submits, Ctrl+J adds a line, ↑ recalls history and Ctrl+C cancels.
 Ctrl+D exits an empty prompt. Inputs and results are saved locally.
 
@@ -30,6 +30,16 @@ The journal saves tool decisions without tool arguments or output.
   models                 List public language models offline
   exec <prompt | ->      Run one command or read a prompt from a pipe
   queue                  Save an Ask prompt locally without calling a model
+
+Model calls for the terminal and exec (disabled by default)
+  --provider managed     Use the signed-in account and Gateway (openai/gpt-5-mini)
+  --model <id>           Pin the model. With no provider this enables managed calls
+  --provider direct      Use --model openai/<id> and a personal OpenAI key
+  --provider local       Use --model local/<id> with --base-url http://127.0.0.1:<port>/v1
+  provider set direct    Read a personal OpenAI key from stdin into the profile keychain
+  provider clear direct  Remove the saved key. HARNESS_OPENAI_KEY overrides the keychain
+
+Model calls can incur charges. Use /usage to see conversation receipts.
 
 Model catalogue options
   --account              Check model access for the signed-in account
