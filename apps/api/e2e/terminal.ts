@@ -35,7 +35,7 @@ export async function createTerminal(origin: string) {
       stdin: input === null ? "ignore" : Buffer.from(input),
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 30_000,
+      timeout: args.includes("--context") ? 135_000 : 30_000,
     });
   }
 

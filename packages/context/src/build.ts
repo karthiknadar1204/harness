@@ -108,7 +108,7 @@ export async function buildContext(input: ContextInput) {
   } = input;
   signal.throwIfAborted();
   const { reserve } = contextBudget(contextWindow, outputTokens);
-  const system = instructions(mode);
+  const system = instructions(mode, actions.length > 0);
   if (input.correction) system.content += `\n${input.correction}`;
   const user: Item = { role: "user", content: filterSecrets(prompt), source: "prompt" };
   if (!user.content.trim() || !user.content.isWellFormed() || user.content.includes("\0"))
