@@ -3,9 +3,10 @@ import type { Auth } from "@repo/auth";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { accountRoutes } from "./routes/account.ts";
+import { modelPreferenceRoutes } from "./routes/model-preferences.ts";
 import { modelRoutes } from "./routes/models.ts";
 import { operationRoutes } from "./routes/operations.ts";
-import type { ModelOptions } from "./services/models.ts";
+import { createModelDirectory, type ModelOptions } from "./services/models.ts";
 
 type AppOptions = { auth: Auth; db: AccountDatabase; models?: ModelOptions };
 
@@ -19,7 +20,9 @@ export function createApp({
   app.get("/health", (c) => c.json({ status: "ok" }));
   app.get("/ready", async (c) => {
     try {
-      await db.$client.query("SELECT 1 FROM device_code, operations, operation_attempts LIMIT 0");
+      await db.$client.query(
+        "SELECT 1 FROM device_code, operations, operation_attempts, model_preferences LIMIT 0",
+      );
       return c.json({ status: "ready" });
     } catch {
       return c.json({ status: "unavailable" }, 503);
@@ -33,6 +36,8 @@ export function createApp({
   app.use("/api/auth/*", bodyLimit({ maxSize: 16 * 1024 }));
   app.route("/api", accountRoutes(auth));
   app.route("/api", operationRoutes(auth, db));
-  app.route("/v1", modelRoutes(auth, models));
+  const directory = createModelDirectory(models);
+  app.route("/v1", modelRoutes(auth, directory));
+  app.route("/v1", modelPreferenceRoutes(auth, db, directory));
   return app;
 }

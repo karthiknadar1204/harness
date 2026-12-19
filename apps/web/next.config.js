@@ -18,6 +18,10 @@ const nextConfig = {
     return [
       { source: "/api/:path*", destination: `${api.origin}/api/:path*` },
       { source: "/v1/models", destination: `${api.origin}/v1/models` },
+      {
+        source: "/v1/model-preferences",
+        destination: `${api.origin}/v1/model-preferences`,
+      },
     ];
   },
   async headers() {

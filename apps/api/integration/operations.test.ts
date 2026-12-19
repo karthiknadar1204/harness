@@ -22,16 +22,18 @@ app.route(
     db,
     kind: "model-preference",
     schema: z.strictObject({ model: z.string().trim().min(1).max(128) }),
-    async apply(tx, { userId, operationId, intent }) {
-      const id = crypto.randomUUID();
-      await tx.insert(verification).values({
-        id,
-        identifier: `${userId}/${operationId}`,
-        value: intent.model,
-        createdAt: new Date(),
-        expiresAt: new Date(Date.now() + 60_000),
-      });
-      return id;
+    async prepare({ userId, intent }) {
+      return async (tx, operationId) => {
+        const id = crypto.randomUUID();
+        await tx.insert(verification).values({
+          id,
+          identifier: `${userId}/${operationId}`,
+          value: intent.model,
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        });
+        return id;
+      };
     },
   }),
 );

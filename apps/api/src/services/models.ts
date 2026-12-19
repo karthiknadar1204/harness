@@ -65,6 +65,15 @@ function publicFeed(source: ModelOptions["catalogue"]) {
   };
 }
 
+function modelPolicy(
+  id: ModelId,
+  policies: ModelPolicies | undefined,
+  allowed: ReadonlySet<ModelId> | null,
+): ModelPolicy {
+  if (allowed && !allowed.has(id)) return { ...unverified, allowedModels: [] };
+  return policies?.get(id) ?? unverified;
+}
+
 function annotate(
   catalogue: Catalogue,
   policies: ModelPolicies | undefined,
@@ -72,10 +81,7 @@ function annotate(
   now: number,
 ) {
   return catalogue.models.map((model) => {
-    const policy =
-      allowed && !allowed.has(model.id)
-        ? { ...unverified, allowedModels: [] }
-        : (policies?.get(model.id) ?? unverified);
+    const policy = modelPolicy(model.id, policies, allowed);
     const availability = (mode: "ask" | "plan" | "code") =>
       resolveAvailability({ model, mode, policy, now });
     return {
@@ -98,7 +104,7 @@ export function createModelDirectory(options: ModelOptions) {
     { revision: string; expiresAt: number; models: ReturnType<typeof annotate> }
   >();
 
-  return async (userId: string) => {
+  async function list(userId: string) {
     const { source, catalogue } = await feed();
     const now = Date.now();
     const previous = cache.get(userId);
@@ -114,5 +120,19 @@ export function createModelDirectory(options: ModelOptions) {
     }
     cache.set(userId, { revision: catalogue.revision, expiresAt: now + privateTtl, models });
     return { ...catalogue, source, models };
-  };
+  }
+
+  async function preparePreference(userId: string, modelId: ModelId) {
+    const { catalogue } = await feed();
+    const model = catalogue.models.find((entry) => entry.id === modelId);
+    return () => {
+      if (!model) return "unavailable";
+      const policy = modelPolicy(modelId, options.accounts.get(userId), allowed);
+      return resolveAvailability({ model, mode: "ask", policy, now: Date.now() }).status;
+    };
+  }
+
+  return { list, preparePreference };
 }
+
+export type ModelDirectory = ReturnType<typeof createModelDirectory>;

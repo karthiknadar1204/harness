@@ -1,5 +1,5 @@
 import type { AccountDatabase } from "@repo/account-db";
-import { commitOperation, type Transaction } from "@repo/account-db/operations";
+import { commitOperation, type DatabaseEffect, lookupOperation } from "@repo/account-db/operations";
 import type { Auth } from "@repo/auth";
 import { type OperationKind, operationKeySchema } from "@repo/contracts/operations";
 import { Hono } from "hono";
@@ -12,22 +12,24 @@ type OperationWrite<Intent extends z.JSONType> = {
   db: AccountDatabase;
   kind: OperationKind;
   schema: z.ZodType<Intent>;
-  apply: (
-    tx: Transaction,
-    command: {
-      userId: string;
-      operationId: string;
-      intent: Intent;
-    },
-  ) => Promise<string>;
+  prepare: (command: { userId: string; intent: Intent }) => Promise<DatabaseEffect>;
 };
+
+export class OperationRejected extends Error {
+  constructor(
+    readonly status: 403 | 422,
+    readonly code: string,
+  ) {
+    super(code);
+  }
+}
 
 export function operationWrite<Intent extends z.JSONType>({
   auth,
   db,
   kind,
   schema,
-  apply,
+  prepare,
 }: OperationWrite<Intent>) {
   return new Hono().post(
     "/",
@@ -50,9 +52,17 @@ export function operationWrite<Intent extends z.JSONType>({
 
       const userId = c.var.user.id;
       const request = { userId, kind, key: key.data, intent: intent.data };
-      const result = await commitOperation(db, request, (tx, operationId) =>
-        apply(tx, { userId, operationId, intent: intent.data }),
-      );
+      let result = await lookupOperation(db, request);
+      if (!result) {
+        const effect = await prepare({ userId, intent: intent.data });
+        try {
+          result = await commitOperation(db, request, effect);
+        } catch (error) {
+          if (error instanceof OperationRejected)
+            return c.json({ error: error.code }, error.status);
+          throw error;
+        }
+      }
       if ("receipt" in result) return c.json(result.receipt, result.kind === "created" ? 201 : 200);
       if (result.kind === "conflict") return c.json({ error: "idempotency_conflict" }, 409);
       return c.json({ error: "idempotency_expired" }, 410);

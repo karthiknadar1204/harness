@@ -31,7 +31,7 @@ type OperationRequest = {
 type OperationResult =
   { kind: "created" | "replay"; receipt: OperationReceipt } | { kind: "conflict" | "expired" };
 
-type DatabaseEffect = (tx: Transaction, operationId: string) => Promise<string>;
+export type DatabaseEffect = (tx: Transaction, operationId: string) => Promise<string>;
 
 async function readLocked(tx: Transaction, userId: string, ...filters: SQL[]) {
   const [row] = await tx
@@ -66,6 +66,22 @@ export async function getOperation(db: AccountDatabase, { userId, id }: Operatio
   return receiptSchema.parse(row.receipt);
 }
 
+async function matchOperation(
+  tx: Transaction,
+  { userId, kind, key }: Omit<OperationRequest, "intent">,
+  digest: string,
+): Promise<OperationResult | null> {
+  const row = await readLocked(tx, userId, eq(operations.kind, kind), eq(operations.key, key));
+  if (!row) return null;
+  if (row.expired) return { kind: "expired" };
+  if (row.digest !== digest) return { kind: "conflict" };
+  return { kind: "replay", receipt: receiptSchema.parse(row.receipt) };
+}
+
+export function lookupOperation(db: AccountDatabase, request: OperationRequest) {
+  return db.transaction((tx) => matchOperation(tx, request, fingerprint(request.intent)));
+}
+
 function submit(
   db: AccountDatabase,
   { userId, kind, key, intent }: OperationRequest,
@@ -80,11 +96,9 @@ function submit(
       .returning({ id: operations.id });
 
     if (!inserted) {
-      const row = await readLocked(tx, userId, eq(operations.kind, kind), eq(operations.key, key));
-      if (!row) throw new Error("Operation disappeared after a key conflict.");
-      if (row.expired) return { kind: "expired" };
-      if (row.digest !== digest) return { kind: "conflict" };
-      return { kind: "replay", receipt: receiptSchema.parse(row.receipt) };
+      const result = await matchOperation(tx, { userId, kind, key }, digest);
+      if (!result) throw new Error("Operation disappeared after a key conflict.");
+      return result;
     }
 
     const { id } = inserted;
