@@ -1,4 +1,33 @@
+import process from "node:process";
+
+const api = new URL(process.env.HARNESS_API_ORIGIN ?? "http://127.0.0.1:3001");
+
+if (
+  !["http:", "https:"].includes(api.protocol) ||
+  api.href !== api.origin + "/"
+) {
+  throw new Error("HARNESS_API_ORIGIN must be an HTTP or HTTPS origin.");
+}
+
 /** @type {import('next').NextConfig} */
-const nextConfig = {};
+const nextConfig = {
+  logging: {
+    incomingRequests: { ignore: [/^\/(?:api\/auth|device|login)\b/] },
+  },
+  async rewrites() {
+    return [{ source: "/api/:path*", destination: `${api.origin}/api/:path*` }];
+  },
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "Referrer-Policy", value: "strict-origin" },
+        ],
+      },
+    ];
+  },
+};
 
 export default nextConfig;
