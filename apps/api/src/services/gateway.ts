@@ -49,6 +49,12 @@ export function managedGateway(apiKey: string) {
 }
 export type ManagedGateway = ReturnType<typeof managedGateway>;
 
+export class GatewayRejection extends Error {
+  constructor(readonly code: "limit" | "denied") {
+    super("Gateway declined the request.");
+  }
+}
+
 type GatewayCall = {
   gateway: ManagedGateway;
   request: GenerationRequest;
@@ -60,6 +66,7 @@ type GatewayCall = {
 export async function streamGateway({ gateway, request, signal, identify, text }: GatewayCall) {
   let id: string | null = null;
   let cost: unknown;
+  let rejection: GatewayRejection | undefined;
   async function remember(candidate: unknown) {
     const generation = idSchema.safeParse(candidate);
     if (!generation.success || id === generation.data) return;
@@ -75,7 +82,12 @@ export async function streamGateway({ gateway, request, signal, identify, text }
         try {
           response = await doStream();
         } catch (error) {
-          if (GatewayError.isInstance(error)) await remember(error.generationId);
+          if (GatewayError.isInstance(error)) {
+            await remember(error.generationId);
+            if (error.statusCode === 429) rejection = new GatewayRejection("limit");
+            else if ([400, 401, 403, 404, 422].includes(error.statusCode))
+              rejection = new GatewayRejection("denied");
+          }
           throw error;
         }
         type Part = typeof response.stream extends ReadableStream<infer Item> ? Item : never;
@@ -126,6 +138,7 @@ export async function streamGateway({ gateway, request, signal, identify, text }
     onError: () => undefined,
   });
   for await (const event of result.fullStream) {
+    if (rejection) throw rejection;
     if (event.type === "error" || event.type === "abort")
       throw new Error("Gateway stream interrupted.");
     if (event.type === "text-delta" && event.text) text(event.text);

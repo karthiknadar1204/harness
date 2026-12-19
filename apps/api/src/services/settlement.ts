@@ -7,7 +7,13 @@ import {
   settleCharge,
 } from "@repo/account-db/usage";
 import type { GenerationRequest, GenerationStatus } from "@repo/contracts/generations";
-import { gatewayUsage, type ManagedGateway, managedProvider, streamGateway } from "./gateway.ts";
+import {
+  GatewayRejection,
+  gatewayUsage,
+  type ManagedGateway,
+  managedProvider,
+  streamGateway,
+} from "./gateway.ts";
 import type { GenerationChannel } from "./live-generations.ts";
 
 type Dispatch = {
@@ -44,16 +50,27 @@ export async function dispatch({ db, gateway, attempt, request, stream }: Dispat
     });
     if (saved) stream.emit({ type: "finish", usage, reason });
     else stream.emit({ type: "error", code: "uncertain" });
-  } catch {
+  } catch (error) {
     stop.abort();
-    const status = stream.signal.aborted ? "cancelled" : "uncertain";
+    const rejected = error instanceof GatewayRejection ? error.code : null;
+    const status = rejected ? "failed" : stream.signal.aborted ? "cancelled" : "uncertain";
     const saved = await finishGeneration(db, attempt, {
       status,
       provider: managedProvider,
       generationId,
-      usage: null,
+      usage:
+        rejected && !generationId
+          ? {
+              costUsd: "0",
+              inputTokens: 0,
+              outputTokens: 0,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              reasoningTokens: 0,
+            }
+          : null,
     }).catch(() => false);
-    stream.emit({ type: "error", code: saved ? status : "uncertain" });
+    stream.emit({ type: "error", code: saved ? (rejected ?? status) : "uncertain" });
   }
 }
 
