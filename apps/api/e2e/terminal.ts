@@ -73,5 +73,6 @@ export async function createTerminal(origin: string) {
       await rm(home, { recursive: true, force: true });
     }
   }
-  return { exec, login, queue, selectProfile, profile, origin, close };
+  const models = () => capture(["models", "--account", "--json"], origin, null);
+  return { exec, login, queue, models, selectProfile, profile, origin, close };
 }

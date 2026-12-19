@@ -91,6 +91,25 @@ async function checkQueue(page: Page, terminal: Terminal) {
     return receipt;
   }
 
+  const list = await terminal.models();
+  expect(list.exit).toBe(0);
+  const view = z
+    .object({
+      models: z.array(
+        z.object({
+          id: z.string(),
+          availability: z.object({ ask: z.object({ status: z.string() }) }),
+        }),
+      ),
+    })
+    .parse(JSON.parse(list.stdout));
+  expect(
+    view.models.find((model) => model.id === "openai/gpt-5-mini")?.availability.ask.status,
+  ).toBe("restricted");
+  expect(
+    view.models.find((model) => model.id === "anthropic/claude-sonnet-4.6")?.availability.ask
+      .status,
+  ).toBe("unknown");
   const managed = await submit("account");
   const local = await submit("local");
   expect(managed.replayed).toBe(false);
@@ -104,6 +123,7 @@ async function checkQueue(page: Page, terminal: Terminal) {
   expect(local.conversationId).not.toBe(managed.conversationId);
 
   expect((await terminal.exec("logout", terminal.origin)).stdout).toBe("Signed out.\n");
+  expect((await terminal.models()).exit).toBe(1);
   const denied = await terminal.queue("account", requestId, prompt);
   expect(denied.exit).toBe(1);
   expect(denied.stdout).toBe("");

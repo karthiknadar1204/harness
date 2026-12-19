@@ -124,7 +124,7 @@ test("catalogue and queue model flags are command-specific and reject duplicate 
   expect(help.exitCode).toBe(0);
   for (const flag of ["--refresh", "--json", "--model"]) expect(help.stdout).toContain(flag);
   for (const args of [
-    ["models", "--account"],
+    ["models", "--account", "--refresh"],
     ["models", "--cwd", "."],
     ["models", "--model", "foo/bar"],
     ["models", "--json", "--json"],

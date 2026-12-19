@@ -2,7 +2,11 @@ import { parseArgs } from "node:util";
 
 export type AccountAction = "login" | "whoami" | "logout";
 
-export type ModelsCommand = { kind: "models"; json: boolean; refresh: boolean };
+export type ModelsCommand = {
+  kind: "models";
+  json: boolean;
+  source: "offline" | "refresh" | "account";
+};
 
 export type QueueCommand = {
   kind: "queue";
@@ -40,12 +44,16 @@ function parseModels(args: string[]): Command {
       help: { type: "boolean", short: "h" },
       json: { type: "boolean" },
       refresh: { type: "boolean" },
+      account: { type: "boolean" },
     },
   });
   if (values.help) return { kind: "help" };
   if (positionals.length) throw new Error("harness models takes no positional arguments.");
   rejectDuplicates(tokens);
-  return { kind: "models", json: values.json ?? false, refresh: values.refresh ?? false };
+  if (values.refresh && values.account)
+    throw new Error("--refresh applies only to the public catalogue.");
+  const source = values.account ? "account" : values.refresh ? "refresh" : "offline";
+  return { kind: "models", json: values.json ?? false, source };
 }
 
 function parseQueue(args: string[]): Command {

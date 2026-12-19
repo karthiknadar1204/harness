@@ -16,3 +16,11 @@ export function profileSession(profile: string) {
 
   return { origin, store, lookup };
 }
+
+export async function accountModels(profile: string) {
+  const { origin, lookup } = profileSession(profile);
+  const session = await lookup();
+  if (!session.account) throw new Error(session.error);
+  const models = await session.models();
+  return { account: { origin, userId: session.account.id }, ...models };
+}

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { selectionReceiptSchema } from "@repo/contracts/models";
@@ -42,7 +42,7 @@ function fixture() {
     };
   }
   const queue = (args: string[]) => launch(["--trust-root", project, ...args]);
-  return { project, state, launch, queue };
+  return { home, project, state, launch, queue };
 }
 
 const receiptSchema = z.strictObject({
@@ -148,4 +148,36 @@ test("queue options and prompt arguments cannot be used outside the intended com
     expect(result.exitCode).toBe(2);
     expect(result.stderr).not.toContain("sensitive-input");
   }
+});
+
+test("a profile change affects future requests while the original receipt stays pinned", async () => {
+  const { home, queue } = fixture();
+  const directory = join(home, ".config", "harness");
+  mkdirSync(directory, { recursive: true });
+  const configure = (model: string) =>
+    writeFileSync(
+      join(directory, "settings.json"),
+      JSON.stringify({ profile: "work", profiles: { work: { model } } }),
+    );
+  const args = ["--request-id", "pinned"];
+  const prompt = "Explain how sessions are persisted.";
+  configure("anthropic/claude-sonnet-4.6");
+  const original = readReceipt(await queue(args)(prompt));
+  expect(original.model).toMatchObject({
+    source: "profile",
+    id: "anthropic/claude-sonnet-4.6",
+    connection: "local",
+  });
+  configure("openai/gpt-5-mini");
+  expect(readReceipt(await queue(args)(prompt))).toEqual({ ...original, replayed: true });
+  const fresh = readReceipt(await queue([])(prompt));
+  expect(fresh.model).toMatchObject({ source: "profile", id: "openai/gpt-5-mini" });
+  const explicit = ["--model", "google/gemini-2.5-flash", "--request-id", "chosen"];
+  const chosen = readReceipt(await queue(explicit)(prompt));
+  expect(chosen.model).toMatchObject({ source: "explicit", id: "google/gemini-2.5-flash" });
+  expect(
+    (await queue(["--model", "openai/gpt-5-mini", "--request-id", "chosen"])(prompt)).stderr,
+  ).toContain("conflict");
+  expect((await queue(["--model", "vendor/absent"])(prompt)).stderr).toContain("unavailable");
+  expect((await queue(["--model", "vendor/absent-batch"])(prompt)).stderr).toContain("--model");
 });

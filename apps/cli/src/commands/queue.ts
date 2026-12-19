@@ -6,7 +6,7 @@ import { openJournal, submitTurn } from "@repo/session";
 import { discoverWorkspace, registerWorkspace } from "@repo/workspace";
 import { z } from "zod";
 import type { QueueCommand } from "../args.ts";
-import { profileSession } from "../auth/session.ts";
+import { accountModels } from "../auth/session.ts";
 import { confirmDirectory } from "../render.ts";
 import { loadSettings } from "../settings.ts";
 
@@ -72,10 +72,7 @@ async function modelSource(profile: string, managed: boolean) {
     const { catalogue } = await readCatalogue(cacheDirectory());
     return { account: null, catalogue, allowedModels: null };
   }
-  const { origin, lookup } = profileSession(profile);
-  const session = await lookup();
-  if (!session.account) throw new Error(session.error);
-  const { catalogue, availability } = await session.models();
+  const { account, catalogue, availability } = await accountModels(profile);
   const allowedModels = new Set(
     catalogue.models
       .filter(({ id }) => {
@@ -84,7 +81,7 @@ async function modelSource(profile: string, managed: boolean) {
       })
       .map((model) => model.id),
   );
-  return { account: { origin, userId: session.account.id }, catalogue, allowedModels };
+  return { account, catalogue, allowedModels };
 }
 
 export async function queueTurn(command: QueueCommand) {

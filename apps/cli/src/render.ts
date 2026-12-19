@@ -17,6 +17,7 @@ Show the current project and Git status after confirming the directory.
   queue                  Save an Ask prompt locally without calling a model
 
 Model catalogue options
+  --account              Check model access for the signed-in account
   --json                 Print model metadata and prices as JSON
   --refresh              Fetch the latest public catalogue from Vercel AI Gateway
 
