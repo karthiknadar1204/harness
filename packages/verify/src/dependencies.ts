@@ -7,10 +7,6 @@ const sourceExtensions = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", 
 const protectedCheck = /(?:^|\/)(?:tests?|__tests__)\//i;
 
 function resolveImport(path: string, specifier: string, read: Reader) {
-  if (!specifier.startsWith("./") && !specifier.startsWith("../"))
-    throw new CopyError(
-      "An external dependency requires installation. Network access is disabled.",
-    );
   const target = join(dirname(path), specifier);
   const extension = extname(target);
   if (extension === ".json" || sourceExtensions.includes(extension)) {
@@ -57,6 +53,7 @@ export function dependencies(test: string, read: Reader) {
   const entry = read(test);
   if (!entry) throw new CopyError("The selected test is missing.");
   const files = new Map([[test, frozen(entry)]]);
+  const external = new Set<string>();
   let remaining = 512;
   for (const file of files.values()) {
     if (file.path.endsWith(".json")) continue;
@@ -65,10 +62,14 @@ export function dependencies(test: string, read: Reader) {
       for (const item of imports(file.path, text)) {
         if (--remaining < 0) throw new CopyError("The verification import limit was reached.");
         if (isBuiltin(item.path)) continue;
+        if (!item.path.startsWith("./") && !item.path.startsWith("../")) {
+          external.add(item.path);
+          continue;
+        }
         const source = resolveImport(file.path, item.path, read);
         if (!files.has(source.path)) files.set(source.path, frozen(source));
       }
     }
   }
-  return files;
+  return { files, external };
 }

@@ -158,3 +158,61 @@ test("independent tests take priority, with six checks at most and uncovered cha
     prepareCopies(t.workspace, [turn], "test/unrelated0.spec.js", []).skipped.join(" "),
   ).toContain("outside");
 }, 15000);
+const numberPackage = {
+  name: "is-number",
+  version: "7.0.0",
+  integrity:
+    "sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==",
+};
+const project = { name: "fixture", dependencies: { "is-number": "^7.0.0" } };
+
+function lock(record: unknown[]) {
+  return `{
+    "lockfileVersion":1,
+    "workspaces":{"":${JSON.stringify(project)},},
+    "packages":{"is-number":${JSON.stringify(record)},},
+  }`;
+}
+
+test("only unchanged Bun manifest and lockfile pairs can request a bounded public dependency", async () => {
+  using t = await fixture();
+  const { integrity } = numberPackage;
+  const pinned = ["is-number@7.0.0", "", {}, integrity];
+  t.write("package.json", JSON.stringify(project));
+  t.write("bun.lock", lock(pinned));
+  t.write(selected, `import isNumber from "is-number"; ${check}`);
+  const turn = t.edit("1", "2");
+  const copy = () => prepareCopies(t.workspace, [turn], null, []);
+  const original = copy();
+  expect(original.packages).toEqual([numberPackage]);
+  expect(original.skipped).toEqual([]);
+  expect(original.candidate.map((file) => file.path)).not.toContain("bun.lock");
+  expect(original.baseline.map((file) => file.path)).not.toContain("package.json");
+  t.write("bun.lock", `${lock(pinned)}\n`);
+  expect(copy().stamp).not.toBe(original.stamp);
+  for (const record of [
+    ["is-number@7.0.0", "https://untrusted.invalid/", {}, integrity],
+    ["is-number@8.0.0", "", {}, integrity],
+    ["another@7.0.0", "", {}, integrity],
+    ["is-number@7.0.0", "", {}, "sha512-invalid"],
+    ["is-number@7.0.0", "", { dependencies: { other: "*" } }, integrity],
+    ["is-number@7.0.0", "", { scripts: { install: "ignored" } }, integrity],
+  ]) {
+    t.write("bun.lock", lock(record));
+    const rejected = copy();
+    expect(rejected.tests).toEqual([]);
+    expect(rejected.packages).toEqual([]);
+  }
+  t.write("bun.lock", lock(pinned));
+  t.write("package.json", JSON.stringify({ dependencies: { "is-number": "7.0.0" } }));
+  expect(copy().tests).toEqual([]);
+  t.write("package.json", JSON.stringify(project));
+  const edit = t.apply({
+    kind: "patch",
+    edits: [{ path: "package.json", before: "fixture", after: "changed" }],
+  });
+  const blocked = prepareCopies(t.workspace, [turn, edit], null, []);
+  expect(blocked.tests).toEqual([]);
+  expect(blocked.packages).toEqual([]);
+  expect(blocked.skipped.join(" ")).toContain("Installation disabled");
+}, 15000);

@@ -7,6 +7,7 @@ import { executeCheck, registry, type ToolWorkspace } from "@repo/tools";
 import { sandboxImage } from "@repo/workspace/sandbox";
 import { prepareCopies } from "./baseline.ts";
 import { CopyError, type Source } from "./candidate.ts";
+import { install } from "./install.ts";
 import { compareCheck, type Failure, overall, type Verdict } from "./verdict.ts";
 
 export type VerificationContext = {
@@ -30,7 +31,8 @@ function display(copies: Copies) {
   const inputs = new Set([...copies.baseline, ...copies.candidate].map((file) => file.path));
   return [
     "Verify the original and edited files in separate read-only containers.",
-    "Use the same original tests on both copies. No installation.",
+    "Use the same original tests and dependencies on both copies.",
+    ...copies.packages.map((pkg) => `Separate approval required for ${pkg.name}@${pkg.version}.`),
     `Runtime    ${sandboxImage}`,
     `Limits     ${timeoutMs / 1000}s and ${maxOutputBytes} bytes per run, ${timeLimit / 1000}s total`,
     ...copies.tests.map((path) => `Run twice  bun test ./${path}`),
@@ -124,10 +126,23 @@ export function prepareVerification(
     network: false,
     lines: display(copies),
   } as const;
-  const digest = fingerprint({ review, ids, copies });
+  const download = copies.packages.length
+    ? ({
+        tool: "install",
+        root: workspace.root,
+        cwd: "Temporary verification copies",
+        network: true,
+        lines: [
+          "Download dependency files from https://registry.npmjs.org.",
+          "Only these names and versions are requested. No scripts or checkout writes.",
+          ...copies.packages.map((pkg) => `${pkg.name}@${pkg.version}  ${pkg.integrity}`),
+        ],
+      } as const)
+    : null;
+  const digest = fingerprint({ review, download, ids, copies });
   const id = crypto.randomUUID();
   let settled = false;
-  async function respond(choice: Choice): Promise<VerificationResult> {
+  async function respond(choice: Choice, installation?: Choice): Promise<VerificationResult> {
     if (settled) throw new CopyError("This verification was already reviewed.");
     settled = true;
     const { changed } = copies;
@@ -166,17 +181,49 @@ export function prepareVerification(
           ? "cancelled"
           : choice !== "approve"
             ? "denied"
-            : digest !== fingerprint({ review, ids, copies })
+            : digest !== fingerprint({ review, download, ids, copies })
               ? "changed"
               : "approved",
     }));
     if (decision !== "approved")
       return save("skipped", `Verification ${decision}. No checks started.`, []);
-    const matches = () => fingerprint({ review, ids, copies: snapshot() }) === digest;
+    const matches = () => fingerprint({ review, download, ids, copies: snapshot() }) === digest;
     try {
       if (!matches())
         return save("unverified", "The approved inputs changed. Review /diff and retry.", []);
-      const result = await runChecks(context, copies, notes);
+      let prepared = copies;
+      if (download) {
+        const grant = recordDecision(db, () => ({
+          id: crypto.randomUUID(),
+          state,
+          digest: fingerprint({ id, digest, download }),
+          tool: "run",
+          decision:
+            signal.aborted || installation === "cancel"
+              ? "cancelled"
+              : installation === "approve"
+                ? "approved"
+                : "denied",
+        }));
+        if (grant !== "approved")
+          return save("skipped", "Installation declined. No downloads or checks started.", []);
+        const dependencies = await install(copies.packages, signal);
+        prepared = {
+          ...copies,
+          baseline: [...copies.baseline, ...dependencies],
+          candidate: [...copies.candidate, ...dependencies],
+        };
+        for (const files of [prepared.baseline, prepared.candidate]) {
+          if (
+            files.length > 32 ||
+            files.reduce((n, file) => n + Buffer.byteLength(file.text), 0) > 1024 * 1024
+          )
+            return save("skipped", "The installed files exceed the sandbox limits.", []);
+        }
+        if (!matches()) return save("unverified", "The approved inputs changed during setup.", []);
+        notes.push(...copies.packages.map((pkg) => `Dependency · ${pkg.name}@${pkg.version}`));
+      }
+      const result = await runChecks(context, prepared, notes);
       if (!matches())
         return save("unverified", "The checkout or Git index changed during verification.", []);
       if (signal.aborted) return save("unverified", "Verification cancelled.", []);
@@ -194,5 +241,5 @@ export function prepareVerification(
       return save("unverified", reason, []);
     }
   }
-  return { review, respond, runnable: copies.tests.length > 0 };
+  return { review, download, respond, runnable: copies.tests.length > 0 };
 }

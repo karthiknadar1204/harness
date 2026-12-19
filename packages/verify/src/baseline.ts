@@ -5,6 +5,7 @@ import { type ToolWorkspace, visiblePath } from "@repo/tools";
 import { checkoutVersion, listWorkspaceDirectory, workspaceIdentity } from "@repo/workspace";
 import { CopyError, type Pair, type Source, sources, testPattern } from "./candidate.ts";
 import { dependencies } from "./dependencies.ts";
+import { requiredPackages } from "./manifest.ts";
 
 const maxTests = 6;
 const maxBytes = 1024 * 1024;
@@ -53,6 +54,7 @@ function copies(
 ) {
   if (independent.length > maxTests) throw new CopyError("Too many independent checks.");
   const { read, changed } = sources(workspace, turns, independent);
+  const external = requiredPackages(workspace, changed);
   const skipped = new Set<string>();
   const selected =
     selection === null ? discover(workspace, skipped) : [selection.replace(/^\.\//, "")];
@@ -67,7 +69,8 @@ function copies(
     }
     try {
       const group = dependencies(path, read);
-      for (const file of group.values()) files.set(file.path, file);
+      external.include(group.external);
+      for (const file of group.files.values()) files.set(file.path, file);
       tests.push(path);
     } catch (error) {
       skipped.add(
@@ -105,8 +108,17 @@ function copies(
     versions,
     changed.map((path) => [path, read(path)?.version]),
     tests,
+    external.stamp,
   ]);
-  return { baseline, candidate, tests, changed, stamp, skipped: [...skipped] };
+  return {
+    baseline,
+    candidate,
+    tests,
+    changed,
+    stamp,
+    packages: [...external.packages.values()],
+    skipped: [...skipped],
+  };
 }
 
 export function prepareCopies(
