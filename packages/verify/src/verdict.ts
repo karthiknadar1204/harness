@@ -30,17 +30,28 @@ function summary(run: Execution) {
     /\n\s*(\d+) pass\n(?:\s*(\d+) skip\n)?(?:\s*(\d+) todo\n)?\s*(\d+) fail\n(?:\s*\d+ (?:error|expect\(\) calls)\n)*Ran \d+ tests? across 1 file\. \[[^\n]+\]\s*$/,
   );
   if (!totals) return null;
+  const failed = Number(totals[4]);
+  const heading = `\n${failed} tests failed:\n`;
+  const recap = failed ? text.lastIndexOf(heading) : -1;
+  const results = recap === -1 ? text : text.slice(0, recap);
+  const failureLines: string[] = [];
   const failures = new Map<string, string>();
   const passed = new Set<string>();
   let start = 0;
-  for (const match of text.matchAll(/^\((pass|fail)\) (.+)$/gm)) {
+  for (const match of results.matchAll(/^\((pass|fail)\) (.+)$/gm)) {
     const name = match[2]?.replace(/ \[[\d.]+(?:ms|s)\]$/, "").trim();
     if (!name || passed.has(name) || failures.has(name)) return null;
     if (match[1] === "pass") passed.add(name);
-    else failures.set(name, diagnostic(text.slice(start, match.index)));
+    else {
+      failureLines.push(match[0]);
+      failures.set(name, diagnostic(results.slice(start, match.index)));
+    }
     start = match.index + match[0].length;
   }
-  const failed = Number(totals[4]);
+  if (recap !== -1) {
+    const repeated = text.slice(recap + heading.length, totals.index).trimEnd();
+    if (repeated !== failureLines.join("\n").trimEnd()) return null;
+  }
   if (passed.size !== Number(totals[1]) || (run.exitCode === 0) !== (failed === 0)) return null;
   if (failed === 1 && failures.size === 0 && text.includes("# Unhandled error between tests"))
     failures.set("Test file failed to load", diagnostic(text));

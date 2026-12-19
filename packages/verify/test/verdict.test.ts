@@ -27,6 +27,22 @@ async function run(body: string) {
 
 const passing = 'test("price",()=>expect(5).toBe(5));\n';
 const failing = 'test("price",()=>expect(4).toBe(5));\n';
+
+test("Bun failure recaps preserve each failure once while duplicate test names stay ambiguous", async () => {
+  const suite = 'for (let i=0;i<21;i++) test("case "+i,()=>expect(i).toBe(i));\n';
+  const good = await run(suite + passing);
+  const bad = await run(suite + failing);
+  const multiple = await run(suite + failing + failing.replace("price", "refund"));
+  const duplicate = await run(suite + failing + failing);
+  expect(bad.stderr).toContain("1 tests failed:");
+  expect(compareCheck(path, bad, good).verdict).toBe("fixed");
+  expect(compareCheck(path, good, bad).verdict).toBe("regressed");
+  expect(compareCheck(path, bad, multiple).failures.map((failure) => failure.name)).toEqual([
+    "refund",
+  ]);
+  expect(compareCheck(path, duplicate, good).verdict).toBe("unverified");
+});
+
 test("Bun checks separate fixed, unchanged and newly failing assertions", async () => {
   const good = await run(passing);
   const bad = await run(failing);

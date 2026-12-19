@@ -75,7 +75,9 @@ export function approvalPanel(review: Review, choose: (choice: Choice) => void) 
     const lines = detailsRows.flatMap((line) => wrapTextWithAnsi(line, width));
     advance = height - 5;
     ready = start + advance >= lines.length;
-    const hint = ready ? "y Approve once   n Deny   Esc Deny" : "↓ Next page   ↑ Back   Esc Deny";
+    const hint = ready
+      ? `y Approve once · ${review.tool}  n/Esc Deny`
+      : "↓ Next page   ↑ Back   Esc Deny";
     return [
       accent(emphasis("Review action")),
       ...lines.slice(start, start + advance),

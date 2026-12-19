@@ -27,11 +27,13 @@ export type VerificationResult = {
 const timeLimit = 90_000;
 const { timeoutMs, limitBytes: maxOutputBytes } = registry.run;
 
-function display(copies: Copies) {
+function display(copies: Copies, ids: readonly string[]) {
   const inputs = new Set([...copies.baseline, ...copies.candidate].map((file) => file.path));
   return [
     "Verify the original and edited files in separate read-only containers.",
     "Use the same original tests and dependencies on both copies.",
+    ...ids.map((id) => `Turn       ${id}`),
+    ...copies.changed.map((path) => `Changed    ${JSON.stringify(path)}`),
     ...copies.packages.map((pkg) => `Separate approval required for ${pkg.name}@${pkg.version}.`),
     `Runtime    ${sandboxImage}`,
     `Limits     ${timeoutMs / 1000}s and ${maxOutputBytes} bytes per run, ${timeLimit / 1000}s total`,
@@ -124,7 +126,7 @@ export function prepareVerification(
     root: workspace.root,
     cwd: "/workspace",
     network: false,
-    lines: display(copies),
+    lines: display(copies, ids),
   } as const;
   const download = copies.packages.length
     ? ({

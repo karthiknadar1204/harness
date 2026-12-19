@@ -34,7 +34,7 @@ function exec(t: Terminal, input: string) {
 function edit(t: Terminal, from: number, to: number) {
   interactive(t, [
     { send: `/edit amount.ts "${from}" "${to}"\r` },
-    { expect: "Approve once" },
+    { expect: "Approve once · patch" },
     { send: "y" },
     { expect: "Applied" },
   ]);
@@ -53,8 +53,9 @@ function setup(t: Terminal) {
 const review = [
   { expect: "Review action" },
   { expect: "Network    disabled" },
+  { expect: 'Changed    "amount.ts"' },
   { expect: "bun test ./amount.test.ts" },
-  { expect: "Approve once" },
+  { expect: "Approve once · verify" },
 ];
 
 test("verification requires interactive approval and rechecks test inputs after review", () => {
@@ -67,6 +68,7 @@ test("verification requires interactive approval and rechecks test inputs after 
   expect(exec(t, "/report").code).toBe(1);
   interactive(t, [
     { send: `${request}\r` },
+    { expect: `Turn       ${turn}` },
     ...review,
     { send: "n" },
     { expect: "Verification denied" },
