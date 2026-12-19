@@ -25,6 +25,12 @@ async function resolveStorage(path: string): Promise<string> {
   }
 }
 
+export async function outsideWorkspace(root: string, path: string) {
+  const directory = await resolveStorage(path);
+  const location = relative(await realpath(root), directory);
+  return isAbsolute(location) || location.split(sep)[0] === ".." ? directory : null;
+}
+
 export async function registerWorkspace({ workspace, profile, stateDir }: Registration) {
   const { root, kind } = workspace;
   const marker = await stat(kind === "git" ? join(root, ".git") : root, { bigint: true });
@@ -42,9 +48,8 @@ export async function registerWorkspace({ workspace, profile, stateDir }: Regist
     .digest("hex");
   const identity = { profile, root, worktreeId };
 
-  const directory = await resolveStorage(join(stateDir, "worktrees"));
-  const location = relative(root, directory);
-  if (!isAbsolute(location) && location.split(sep)[0] !== "..") return identity;
+  const directory = await outsideWorkspace(root, join(stateDir, "worktrees"));
+  if (!directory) return identity;
 
   await mkdir(directory, { recursive: true, mode: 0o700 });
   try {

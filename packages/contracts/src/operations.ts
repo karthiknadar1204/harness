@@ -52,12 +52,14 @@ export const journalScopeSchema = z.discriminatedUnion("kind", [
 ]);
 export type JournalScope = z.infer<typeof journalScopeSchema>;
 
+export const maxPromptLength = 65536;
+
 export const turnIntentSchema = z
   .strictObject({
     prompt: z
       .string()
       .min(1)
-      .max(65536)
+      .max(maxPromptLength)
       .refine((text) => text.trim().length > 0 && !text.includes("\0")),
     mode: z.enum(["ask", "plan", "code"]),
     conversationId: z.uuid().nullable(),
@@ -66,11 +68,22 @@ export const turnIntentSchema = z
   .refine((intent) => !intent.taskId || intent.conversationId);
 export type TurnIntent = z.infer<typeof turnIntentSchema>;
 
-const json = z.json();
-
-function canonical(value: z.infer<typeof json>): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+function canonical(value: unknown): string {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    Number.isFinite(value)
+  ) {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${Array.from(value, canonical).join(",")}]`;
+  if (
+    typeof value !== "object" ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(value))
+  ) {
+    throw new TypeError("Operation input must contain only JSON values.");
+  }
   const fields = Object.entries(value)
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`);
@@ -78,7 +91,5 @@ function canonical(value: z.infer<typeof json>): string {
 }
 
 export function fingerprint(value: unknown): string {
-  return createHash("sha256")
-    .update(canonical(json.parse(value)))
-    .digest("hex");
+  return createHash("sha256").update(canonical(value)).digest("hex");
 }

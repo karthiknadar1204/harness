@@ -1,0 +1,112 @@
+import { Database, SQLiteError } from "bun:sqlite";
+import { lstat, mkdir, writeFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { fingerprint, type JournalScope, journalScopeSchema } from "@repo/contracts/operations";
+import { outsideWorkspace } from "@repo/workspace";
+import initial from "../migrations/0001.sql" with { type: "text" };
+import { markExpired } from "./recover.ts";
+import { immediate } from "./transaction.ts";
+
+type JournalOptions = { stateDir: string; root: string; scope: JournalScope };
+
+const busyTimeoutMs = 5000;
+
+async function checkFile(path: string) {
+  const file = await lstat(path);
+  if (
+    !file.isFile() ||
+    file.nlink !== 1 ||
+    file.uid !== process.getuid?.() ||
+    (file.mode & 0o077) !== 0
+  ) {
+    throw new Error("The journal must be a private file owned by the current user.");
+  }
+}
+
+async function journalFile(stateDir: string, root: string, digest: string) {
+  if (!isAbsolute(stateDir)) throw new Error("The state directory must be absolute.");
+  const directory = join(stateDir, "journals");
+  const resolved = await outsideWorkspace(root, directory);
+  if (!resolved) throw new Error("The journal must be outside the workspace.");
+  await mkdir(resolved, { recursive: true, mode: 0o700 });
+  const folder = await lstat(directory);
+  if (!folder.isDirectory() || folder.uid !== process.getuid?.() || (folder.mode & 0o077) !== 0) {
+    throw new Error("The journal directory must be private and owned by the current user.");
+  }
+
+  const path = join(resolved, `${digest}.sqlite`);
+  try {
+    await writeFile(path, "", { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+    await checkFile(path);
+  }
+  for (const suffix of ["-journal", "-wal", "-shm"]) {
+    try {
+      await checkFile(path + suffix);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+  }
+  return path;
+}
+
+async function enableWal(db: Database) {
+  const deadline = performance.now() + busyTimeoutMs;
+  while (true) {
+    try {
+      using statement = db.prepare<{ journal_mode: string }, []>("PRAGMA journal_mode = WAL");
+      const row = statement.get();
+      if (row?.journal_mode !== "wal") throw new Error("SQLite WAL is unavailable.");
+      return;
+    } catch (error) {
+      if (
+        !(error instanceof SQLiteError && error.code === "SQLITE_BUSY") ||
+        performance.now() >= deadline
+      ) {
+        throw error;
+      }
+      await Bun.sleep(25);
+    }
+  }
+}
+
+function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
+  using versionQuery = db.prepare<{ user_version: number }, []>("PRAGMA user_version");
+  const version = versionQuery.get()?.user_version;
+  if (version === 0) {
+    db.exec(initial);
+    db.run("INSERT INTO journal_scope (id, digest, kind) VALUES (1, ?, ?)", [digest, kind]);
+    db.exec("PRAGMA user_version = 1");
+    return;
+  }
+  if (version !== 1)
+    throw new Error("Unsupported journal version. Check your Harness installation.");
+  const row = db
+    .query<{ digest: string }, [string]>(
+      "SELECT digest FROM journal_scope WHERE id = 1 AND kind = ?",
+    )
+    .get(kind);
+  if (row?.digest !== digest)
+    throw new Error("Journal scope does not match the selected account or workspace.");
+}
+
+export async function openJournal({ stateDir, root, scope }: JournalOptions): Promise<Database> {
+  const parsed = journalScopeSchema.parse(scope);
+  const digest = fingerprint(parsed);
+  const path = await journalFile(stateDir, root, digest);
+  const db = new Database(path, { strict: true, readwrite: true, create: false });
+  try {
+    db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}; PRAGMA foreign_keys = ON`);
+    await enableWal(db);
+    db.exec("PRAGMA synchronous = FULL");
+    immediate(db, () => {
+      migrate(db, digest, parsed.kind);
+      markExpired(db);
+    });
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}

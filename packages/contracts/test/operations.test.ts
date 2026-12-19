@@ -11,6 +11,8 @@ test("equivalent JSON produces one fingerprint while ordered inputs stay distinc
   );
   expect(() => fingerprint({ cost: Number.NaN })).toThrow();
   expect(() => fingerprint({ field: undefined })).toThrow();
+  expect(() => fingerprint(new Date())).toThrow();
+  expect(fingerprint(JSON.parse('{"__proto__":1}'))).not.toBe(fingerprint({}));
 });
 
 test("keys are bounded and safe for HTTP headers and local persistence", () => {
