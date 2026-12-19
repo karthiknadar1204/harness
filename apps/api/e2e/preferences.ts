@@ -1,0 +1,204 @@
+import { expect } from "bun:test";
+import type { AccountDatabase } from "@repo/account-db";
+import { modelIdSchema, selectionReceiptSchema } from "@repo/contracts/models";
+import {
+  currentPreferenceSchema,
+  type PreferenceReceipt,
+  preferenceReceiptSchema,
+  preferenceSchema,
+} from "@repo/contracts/preferences";
+import { Hono } from "hono";
+import type { Page } from "playwright";
+import { z } from "zod";
+import { confirm } from "./device.ts";
+import type { Terminal } from "./terminal.ts";
+
+export const firstModel = modelIdSchema.parse("anthropic/claude-sonnet-4.6");
+export const secondModel = modelIdSchema.parse("google/gemini-2.5-flash");
+
+const receipt = preferenceSchema.extend({
+  requestId: z.uuid(),
+  operationId: z.uuid(),
+  replayed: z.boolean(),
+  current: preferenceSchema,
+});
+
+export function holdPreferenceResponse(api: Hono) {
+  const key = crypto.randomUUID();
+  const committed = Promise.withResolvers<PreferenceReceipt>();
+  const release = Promise.withResolvers<void>();
+  const app = new Hono();
+  app.use("/v1/model-preferences", async (c, next) => {
+    await next();
+    if (c.req.header("Idempotency-Key") !== key || c.res.status !== 201) return;
+    committed.resolve(preferenceReceiptSchema.parse(await c.res.clone().json()));
+    await release.promise;
+  });
+  app.route("/", api);
+  return { app, key, committed: committed.promise, release: release.resolve };
+}
+
+type Scenario = {
+  db: AccountDatabase;
+  userId: string;
+  page: Page;
+  otherPage: Page;
+  terminal: Terminal;
+  second: Terminal;
+  response: ReturnType<typeof holdPreferenceResponse>;
+  whileSignedOut: () => Promise<void>;
+};
+
+function result({ exit, stdout, stderr }: Awaited<ReturnType<Terminal["getPreference"]>>) {
+  expect(stderr).toBe("");
+  expect(exit).toBe(0);
+  const parsed: unknown = JSON.parse(stdout);
+  return parsed;
+}
+
+async function read(terminal: Terminal) {
+  return currentPreferenceSchema.parse(result(await terminal.getPreference())).preference;
+}
+
+async function save(terminal: Terminal, model: string, key: string) {
+  return receipt.parse(result(await terminal.setPreference(model, key)));
+}
+
+async function operation({ db, userId }: Scenario, key: string) {
+  const rows = await db.$client.query(
+    `SELECT id, status, result_id FROM operations
+     WHERE user_id = $1 AND kind = 'model-preference' AND key = $2`,
+    [userId, key],
+  );
+  return rows.rows;
+}
+
+async function interruptChange(scenario: Scenario) {
+  const { terminal, response, userId } = scenario;
+  const child = terminal.startPreferenceChange(secondModel, response.key);
+  try {
+    const committed = await Promise.race([response.committed, child.exited]);
+    if (typeof committed === "number") {
+      throw new Error(`CLI exited before interruption. ${await new Response(child.stderr).text()}`);
+    }
+    expect(await operation(scenario, response.key)).toEqual([
+      { id: committed.id, status: "succeeded", result_id: "2" },
+    ]);
+    child.kill("SIGKILL");
+    await child.exited;
+    expect(await new Response(child.stdout).text()).toBe("");
+    expect(terminal.preferenceStatus(userId, response.key)).toBe("claimed");
+    return committed.id;
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    response.release();
+    await child.exited;
+  }
+}
+
+async function checkIsolation(
+  { db, userId, terminal, otherPage, response, whileSignedOut }: Scenario,
+  original: z.infer<typeof receipt>,
+) {
+  expect((await terminal.exec("logout", terminal.origin)).exit).toBe(0);
+  expect((await terminal.getPreference()).exit).toBe(1);
+  await whileSignedOut();
+  await confirm(otherPage, terminal, "Approve");
+  expect((await terminal.exec("whoami", terminal.origin)).stdout).toContain("other@example.com");
+  expect(await read(terminal)).toBeNull();
+  const denied = await otherPage.request.get(`/api/operations/${original.operationId}`);
+  expect(denied.status()).toBe(404);
+  const separate = await save(terminal, firstModel, original.requestId);
+  expect(separate.replayed).toBe(false);
+  expect(separate.revision).toBe(1);
+  expect(separate.operationId).not.toBe(original.operationId);
+  const migrated = await db.$client.query(
+    "SELECT id FROM operations WHERE user_id <> $1 AND key = $2",
+    [userId, response.key],
+  );
+  expect(migrated.rows).toEqual([]);
+  expect(terminal.preferenceStatus(userId, response.key)).toBe("claimed");
+  expect((await terminal.exec("logout", terminal.origin)).exit).toBe(0);
+}
+
+async function checkSelection(terminal: Terminal) {
+  async function queue(scope: "account" | "local", model: string | null) {
+    const output = await terminal.queue(scope, crypto.randomUUID(), "Inspect project", model);
+    return z.object({ model: selectionReceiptSchema }).parse(result(output)).model;
+  }
+
+  expect(await queue("account", null)).toMatchObject({ id: secondModel, source: "account" });
+  expect(await queue("local", null)).toMatchObject({ id: "openai/gpt-5-mini", source: "default" });
+  await terminal.setProfileModel(firstModel);
+  expect(await queue("account", null)).toMatchObject({ id: firstModel, source: "profile" });
+  expect(await queue("account", secondModel)).toMatchObject({
+    id: secondModel,
+    source: "explicit",
+  });
+}
+
+export async function checkPreferences(scenario: Scenario) {
+  const { db, userId, page, terminal, second, response } = scenario;
+  const key = crypto.randomUUID();
+  expect(await read(terminal)).toBeNull();
+  expect(await operation(scenario, key)).toEqual([]);
+  await confirm(page, second, "Approve");
+  for (const client of [terminal, second]) {
+    expect((await client.exec("whoami", client.origin)).stdout).toContain("developer@example.com");
+  }
+  const sessions = await db.$client.query("SELECT DISTINCT id FROM session WHERE user_id = $1", [
+    userId,
+  ]);
+  expect(sessions.rows).toHaveLength(3);
+
+  const [left, right] = await Promise.all([
+    save(terminal, firstModel, key),
+    save(second, firstModel, key),
+  ]);
+  const initial = { modelId: firstModel, revision: 1 };
+  expect(left).toMatchObject({ ...initial, current: initial, requestId: key });
+  expect(right).toEqual({ ...left, replayed: !left.replayed });
+  const conflict = await terminal.setPreference(secondModel, key);
+  expect(conflict.exit).toBe(1);
+  expect(conflict.stderr.toLowerCase()).toContain("conflict");
+  expect(await read(second)).toEqual(initial);
+
+  const committedId = await interruptChange(scenario);
+  const remoteConflict = await second.setPreference(firstModel, response.key);
+  expect(remoteConflict.exit).toBe(1);
+  expect(remoteConflict.stderr.toLowerCase()).toContain("conflict");
+  expect(await save(second, secondModel, response.key)).toMatchObject({
+    operationId: committedId,
+    replayed: true,
+    revision: 2,
+  });
+  await checkIsolation(scenario, left);
+  await confirm(page, terminal, "Approve");
+  const latest = { modelId: secondModel, revision: 2 };
+  expect(await save(terminal, secondModel, response.key)).toEqual({
+    ...latest,
+    current: latest,
+    requestId: response.key,
+    operationId: committedId,
+    replayed: true,
+  });
+  expect(terminal.preferenceStatus(userId, response.key)).toBe("succeeded");
+  expect(await save(terminal, firstModel, key)).toEqual({
+    ...left,
+    current: latest,
+    replayed: true,
+  });
+  expect(await read(second)).toEqual(latest);
+  expect(await operation(scenario, key)).toEqual([
+    { id: left.operationId, status: "succeeded", result_id: "1" },
+  ]);
+  expect(await operation(scenario, response.key)).toEqual([
+    { id: committedId, status: "succeeded", result_id: "2" },
+  ]);
+  const saved = await db.$client.query(
+    "SELECT model_id, revision FROM model_preferences WHERE user_id = $1",
+    [userId],
+  );
+  expect(saved.rows).toEqual([{ model_id: secondModel, revision: 2 }]);
+  await checkSelection(second);
+}

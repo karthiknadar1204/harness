@@ -143,3 +143,39 @@ test("catalogue and queue model flags are command-specific and reject duplicate 
     expect(result.stderr).not.toContain("private-input");
   }
 });
+
+test("preference commands reject invalid inputs before reading the profile or credentials", () => {
+  const { models } = fixture();
+  const id = "openai/gpt-5-mini";
+  for (const args of [
+    ["get"],
+    ["set", id],
+    ["set", "--account"],
+    ["get", id, "--account"],
+    ["set", id, "--account", "--refresh"],
+    ["set", id, id, "--account"],
+    ["get", "--account", "--request-id", "K"],
+    ["--request-id", "K"],
+    ["set", "private-input", "--account"],
+    ["set", "provider/model-batch", "--account"],
+    ["set", id, "--account", "--request-id", "invalid/key"],
+    ["set", id, "--account", "--request-id", "K", "--request-id", "L"],
+    ["set", id, "--account", "--account"],
+    ["get", "--account", "--json", "--json"],
+  ]) {
+    const result = models(...args);
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).not.toContain("private-input");
+    expect(result.stderr).not.toContain("Invalid JSON");
+  }
+  for (const args of [["get"], ["set", id], ["set", id, "--request-id", "K"]]) {
+    const result = models(...args, "--account", "--json");
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Invalid JSON");
+  }
+  const help = models("--help");
+  expect(help.stdout).toContain("models set");
+  expect(help.stdout).toContain("models get");
+  expect(help.stdout).toContain("seven days");
+});

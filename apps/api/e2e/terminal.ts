@@ -1,8 +1,12 @@
+import { Database } from "bun:sqlite";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fingerprint } from "@repo/contracts/operations";
 
 const executable = resolve(import.meta.dir, "../../cli/dist/harness");
+
+export type Terminal = Awaited<ReturnType<typeof createTerminal>>;
 
 export async function createTerminal(origin: string) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "harness-login-")));
@@ -11,6 +15,8 @@ export async function createTerminal(origin: string) {
   const profile = crypto.randomUUID();
   const settings = join(home, "harness", "settings.json");
   const selectProfile = (name: string) => Bun.write(settings, JSON.stringify({ profile: name }));
+  const setProfileModel = (model: string) =>
+    Bun.write(settings, JSON.stringify({ profile, profiles: { [profile]: { model } } }));
   await selectProfile(profile);
 
   function run(args: string[], service: string, input: string | null) {
@@ -47,9 +53,15 @@ export async function createTerminal(origin: string) {
     return capture([command], service, null);
   }
 
-  function queue(scope: "account" | "local", requestId: string, input: string) {
+  function queue(
+    scope: "account" | "local",
+    requestId: string,
+    input: string,
+    model: string | null,
+  ) {
     const args = ["queue", "--trust-root", project, "--request-id", requestId];
     if (scope === "account") args.push("--account");
+    if (model) args.push("--model", model);
     return capture(args, origin, input);
   }
 
@@ -74,5 +86,44 @@ export async function createTerminal(origin: string) {
     }
   }
   const models = () => capture(["models", "--account", "--json"], origin, null);
-  return { exec, login, queue, models, selectProfile, profile, origin, close };
+  const getPreference = () => capture(["models", "get", "--account", "--json"], origin, null);
+  const change = (model: string, key: string) => [
+    "models",
+    "set",
+    model,
+    "--account",
+    "--request-id",
+    key,
+    "--json",
+  ];
+  const setPreference = (model: string, key: string) => capture(change(model, key), origin, null);
+  const startPreferenceChange = (model: string, key: string) =>
+    run(change(model, key), origin, null);
+
+  function preferenceStatus(userId: string, key: string) {
+    const digest = fingerprint({ kind: "account", profile, account: { origin, userId } });
+    const path = join(home, "state", "harness", "journals", `${digest}.sqlite`);
+    using db = new Database(path, { readonly: true });
+    return db
+      .query<{ status: string }, [string]>(
+        "SELECT status FROM operations WHERE kind = 'model-preference' AND request_key = ?",
+      )
+      .get(key)?.status;
+  }
+
+  return {
+    exec,
+    login,
+    queue,
+    models,
+    selectProfile,
+    setProfileModel,
+    profile,
+    origin,
+    close,
+    getPreference,
+    setPreference,
+    startPreferenceChange,
+    preferenceStatus,
+  };
 }

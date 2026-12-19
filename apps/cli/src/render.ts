@@ -21,6 +21,14 @@ Model catalogue options
   --json                 Print model metadata and prices as JSON
   --refresh              Fetch the latest public catalogue from Vercel AI Gateway
 
+Account model preferences
+  models get --account                         Show the current model and revision
+  models set <id> --account [--request-id <key>]  Save a default for queue --account
+  --json                 Print the setting or receipt as JSON
+
+Retry a save within seven days with the same account, model ID and request ID.
+A retry shows the original revision and the current setting.
+
 Queue options
   --model <id>           Select a model by its exact ID from harness models
   --request-id <key>     Reuse a request key when retrying the same input

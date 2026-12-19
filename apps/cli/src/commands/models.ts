@@ -1,7 +1,7 @@
 import { codeCapability } from "@repo/models";
 import { cacheDirectory, readCatalogue, refreshCatalogue } from "@repo/models/catalogue";
 import type { ModelsCommand } from "../args.ts";
-import { accountModels } from "../auth/session.ts";
+import { verifiedSession } from "../auth/session.ts";
 import { printable } from "../render.ts";
 import { loadSettings } from "../settings.ts";
 
@@ -20,8 +20,8 @@ function tokenLimit(count: number | null) {
 async function loadCatalogue(kind: ModelsCommand["source"]) {
   if (kind === "account") {
     const settings = await loadSettings();
-    const { source, catalogue, availability } = await accountModels(settings.profile);
-    return { source, catalogue, availability };
+    const session = await verifiedSession(settings.profile);
+    return session.models();
   }
   const directory = cacheDirectory();
   const { source, catalogue } =
@@ -57,7 +57,7 @@ function renderTable({ models, source, ageMs }: Awaited<ReturnType<typeof catalo
     `${models.length} language models  ·  ${source}  ·  age ${ageLabel(ageMs)}`,
     account
       ? "Account access by mode. Unknown status requires verification before use."
-      : "Limits are in tokens. Tool use still requires a Code mode compatibility check.",
+      : "Account access is unverified. Limits are in tokens. Tool use still requires a Code mode compatibility check.",
     "",
     row("Model ID", "Context", "Max output", "Code mode", "Ask / Plan"),
     ...models.map(({ id, contextWindow, maxOutputTokens, codeCapability, availability }) =>

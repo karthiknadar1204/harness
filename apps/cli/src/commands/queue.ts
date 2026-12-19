@@ -6,7 +6,7 @@ import { openJournal, submitTurn } from "@repo/session";
 import { discoverWorkspace, registerWorkspace } from "@repo/workspace";
 import { z } from "zod";
 import type { QueueCommand } from "../args.ts";
-import { accountModels } from "../auth/session.ts";
+import { verifiedSession } from "../auth/session.ts";
 import { confirmDirectory } from "../render.ts";
 import { loadSettings } from "../settings.ts";
 
@@ -70,9 +70,13 @@ function submissionFor(command: QueueCommand, prompt: string) {
 async function modelSource(profile: string, managed: boolean) {
   if (!managed) {
     const { catalogue } = await readCatalogue(cacheDirectory());
-    return { account: null, catalogue, allowedModels: null };
+    return { account: null, catalogue, allowedModels: null, preference: null };
   }
-  const { account, catalogue, availability } = await accountModels(profile);
+  const session = await verifiedSession(profile);
+  const [{ catalogue, availability }, preference] = await Promise.all([
+    session.models(),
+    session.getPreference(),
+  ]);
   const allowedModels = new Set(
     catalogue.models
       .filter(({ id }) => {
@@ -81,7 +85,7 @@ async function modelSource(profile: string, managed: boolean) {
       })
       .map((model) => model.id),
   );
-  return { account, catalogue, allowedModels };
+  return { account: session.account, catalogue, allowedModels, preference };
 }
 
 export async function queueTurn(command: QueueCommand) {
@@ -89,7 +93,7 @@ export async function queueTurn(command: QueueCommand) {
   checkTrust(workspace.root, command.trustRoot);
   const settings = await loadSettings();
   const submission = submissionFor(command, await readPrompt());
-  const { account, catalogue, allowedModels } = await modelSource(
+  const { account, catalogue, allowedModels, preference } = await modelSource(
     settings.profile,
     command.account,
   );
@@ -103,7 +107,13 @@ export async function queueTurn(command: QueueCommand) {
   try {
     const result = submitTurn(
       db,
-      { scope, catalogue, allowedModels, profile: settings.profileModel, account: null },
+      {
+        scope,
+        catalogue,
+        allowedModels,
+        profile: settings.profileModel,
+        account: preference ? { enabled: true, modelId: preference.modelId } : null,
+      },
       submission,
     );
     switch (result.kind) {

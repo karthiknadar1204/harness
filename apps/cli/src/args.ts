@@ -1,5 +1,8 @@
 import { parseArgs } from "node:util";
 
+import { type ModelId, modelIdSchema } from "@repo/contracts/models";
+import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
+
 export type AccountAction = "login" | "whoami" | "logout";
 
 export type ModelsCommand = {
@@ -7,6 +10,10 @@ export type ModelsCommand = {
   json: boolean;
   source: "offline" | "refresh" | "account";
 };
+
+export type PreferenceCommand =
+  | { kind: "models-get"; json: boolean }
+  | { kind: "models-set"; modelId: ModelId; requestId: OperationKey | undefined; json: boolean };
 
 export type QueueCommand = {
   kind: "queue";
@@ -20,6 +27,7 @@ export type QueueCommand = {
 
 export type Command =
   | ModelsCommand
+  | PreferenceCommand
   | QueueCommand
   | { kind: "help" }
   | { kind: "version" }
@@ -44,16 +52,38 @@ function parseModels(args: string[]): Command {
       help: { type: "boolean", short: "h" },
       json: { type: "boolean" },
       refresh: { type: "boolean" },
+      "request-id": { type: "string" },
       account: { type: "boolean" },
     },
   });
   if (values.help) return { kind: "help" };
-  if (positionals.length) throw new Error("harness models takes no positional arguments.");
   rejectDuplicates(tokens);
+  const [action, id] = positionals;
+  const json = values.json ?? false;
+  const key = values["request-id"];
+  if (key !== undefined && action !== "set") throw new Error("--request-id requires models set.");
+  if (action === "set" || action === "get") {
+    if (!values.account) throw new Error("Account preferences require --account.");
+    if (values.refresh) throw new Error("--refresh applies only to the public catalogue.");
+    if (action === "get") {
+      if (positionals.length !== 1) throw new Error("models get takes no model ID.");
+      return { kind: "models-get", json };
+    }
+    const model = modelIdSchema.safeParse(id);
+    if (positionals.length !== 2 || !model.success)
+      throw new Error("models set requires one interactive creator/model ID. Run harness models.");
+    const request = operationKeySchema.optional().safeParse(key);
+    if (!request.success)
+      throw new Error(
+        "Invalid --request-id. Use 1–128 letters, digits or ._:- and start with a letter or digit.",
+      );
+    return { kind: "models-set", modelId: model.data, requestId: request.data, json };
+  }
+  if (positionals.length) throw new Error("Unknown models command.");
   if (values.refresh && values.account)
     throw new Error("--refresh applies only to the public catalogue.");
   const source = values.account ? "account" : values.refresh ? "refresh" : "offline";
-  return { kind: "models", json: values.json ?? false, source };
+  return { kind: "models", json, source };
 }
 
 function parseQueue(args: string[]): Command {

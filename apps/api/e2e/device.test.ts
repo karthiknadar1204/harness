@@ -8,7 +8,14 @@ import { createApp } from "../src/app.ts";
 import { listen } from "../src/listen.ts";
 import { testAccounts } from "../testing/accounts.ts";
 import { createTestDatabase } from "../testing/database.ts";
-import { createTerminal } from "./terminal.ts";
+import { confirm } from "./device.ts";
+import {
+  checkPreferences,
+  firstModel,
+  holdPreferenceResponse,
+  secondModel,
+} from "./preferences.ts";
+import { createTerminal, type Terminal } from "./terminal.ts";
 
 async function startWebsite() {
   const web = Bun.spawn(
@@ -41,33 +48,6 @@ async function startWebsite() {
   }
 }
 
-type Terminal = Awaited<ReturnType<typeof createTerminal>>;
-
-async function confirm(page: Page, terminal: Terminal, action: "Approve" | "Deny") {
-  const { code, child, stderr } = await terminal.login();
-  try {
-    const prefilled = action === "Approve";
-    await page.goto(prefilled ? `/device?user_code=${code}` : "/device");
-    const input = page.getByLabel("Device code");
-    await input.waitFor();
-    if (prefilled) expect(await input.inputValue()).toBe(code);
-    else await input.fill(code.toLowerCase());
-    await page.getByRole("button", { name: "Review code" }).click();
-    await page.getByText(code, { exact: true }).waitFor();
-    await page.getByRole("button", { name: action }).click();
-    const approved = action === "Approve";
-    await page
-      .getByRole("heading", { name: approved ? "Device approved" : "Request denied" })
-      .waitFor();
-    expect(await child.exited).toBe(approved ? 0 : 1);
-    if (approved) expect(await stderr).toBe("");
-    else expect(await stderr).toContain("denied");
-  } finally {
-    if (child.exitCode === null) child.kill();
-    await child.exited;
-  }
-}
-
 const queueReceipt = z.strictObject({
   requestId: z.uuid(),
   operationId: z.uuid(),
@@ -83,7 +63,7 @@ async function checkQueue(page: Page, terminal: Terminal) {
   const requestId = crypto.randomUUID();
   const prompt = "Where is the session stored?";
   async function submit(scope: "account" | "local") {
-    const result = await terminal.queue(scope, requestId, prompt);
+    const result = await terminal.queue(scope, requestId, prompt, null);
     expect(result.stderr).toBe("");
     expect(result.exit).toBe(0);
     const receipt = queueReceipt.parse(JSON.parse(result.stdout));
@@ -106,32 +86,33 @@ async function checkQueue(page: Page, terminal: Terminal) {
   expect(
     view.models.find((model) => model.id === "openai/gpt-5-mini")?.availability.ask.status,
   ).toBe("restricted");
-  expect(
-    view.models.find((model) => model.id === "anthropic/claude-sonnet-4.6")?.availability.ask
-      .status,
-  ).toBe("unknown");
+  expect(view.models.find((model) => model.id === firstModel)?.availability.ask.status).toBe(
+    "unknown",
+  );
   const managed = await submit("account");
   const local = await submit("local");
   expect(managed.replayed).toBe(false);
   expect(managed.model?.connection).toBe("managed");
   expect(local.model?.connection).toBe("local");
-  expect(managed.model?.id).toBe(modelIdSchema.parse("anthropic/claude-sonnet-4.6"));
+  expect(managed.model?.id).toBe(firstModel);
   expect(local.model?.id).toBe(modelIdSchema.parse("openai/gpt-5-mini"));
   expect((await page.request.get("/v1/models")).headers()["cache-control"]).toContain("no-store");
   expect(local.replayed).toBe(false);
   expect(local.operationId).not.toBe(managed.operationId);
   expect(local.conversationId).not.toBe(managed.conversationId);
 
-  expect((await terminal.exec("logout", terminal.origin)).stdout).toBe("Signed out.\n");
-  expect((await terminal.models()).exit).toBe(1);
-  const denied = await terminal.queue("account", requestId, prompt);
-  expect(denied.exit).toBe(1);
-  expect(denied.stdout).toBe("");
-  expect(denied.stderr).toContain("Not signed in");
-  expect(await submit("local")).toEqual({ ...local, replayed: true });
-
-  await confirm(page, terminal, "Approve");
-  expect(await submit("account")).toEqual({ ...managed, replayed: true });
+  async function whileSignedOut() {
+    expect((await terminal.models()).exit).toBe(1);
+    const denied = await terminal.queue("account", requestId, prompt, null);
+    expect(denied.exit).toBe(1);
+    expect(denied.stdout).toBe("");
+    expect(denied.stderr).toContain("Not signed in");
+    expect(await submit("local")).toEqual({ ...local, replayed: true });
+  }
+  async function replay() {
+    expect(await submit("account")).toEqual({ ...managed, replayed: true });
+  }
+  return { whileSignedOut, replay };
 }
 
 async function checkAccount(page: Page, terminal: Terminal) {
@@ -147,7 +128,11 @@ async function checkAccount(page: Page, terminal: Terminal) {
   expect((await terminal.exec("whoami", origin)).exit).toBe(1);
   await terminal.selectProfile(terminal.profile);
   expect((await terminal.exec("whoami", origin.replace("127.0.0.1", "localhost"))).exit).toBe(1);
-  await checkQueue(page, terminal);
+  return checkQueue(page, terminal);
+}
+
+async function signOut(page: Page, terminal: Terminal) {
+  const { origin } = terminal;
   expect((await terminal.exec("logout", origin)).stdout).toBe("Signed out.\n");
   expect((await terminal.exec("whoami", origin)).exit).toBe(1);
   await page.goto("/login");
@@ -163,25 +148,26 @@ test("browser approval and fresh CLI logins preserve account-scoped retries acro
     await migrateAccounts(db);
     const { web, origin } = await startWebsite();
     cleanup.unshift(async () => {
-      web.kill();
+      if (web.exitCode === null && web.signalCode === null) web.kill();
       await web.exited;
     });
     const { auth, signIn } = await testAccounts(db, origin);
-    const api = listen(
-      createApp({
-        auth,
-        db,
-        models: {
-          catalogue: "bundled",
-          accounts: new Map(),
-          allowedModels: [modelIdSchema.parse("anthropic/claude-sonnet-4.6")],
-        },
-      }),
-      3001,
-    );
+    const app = createApp({
+      auth,
+      db,
+      models: {
+        catalogue: "bundled",
+        accounts: new Map(),
+        allowedModels: [firstModel, secondModel],
+      },
+    });
+    const response = holdPreferenceResponse(app);
+    const api = listen(response.app, 3001);
     cleanup.unshift(() => api.stop(true));
     const terminal = await createTerminal(origin);
     cleanup.unshift(terminal.close);
+    const second = await createTerminal(origin);
+    cleanup.unshift(second.close);
     const browser = await chromium.launch();
     cleanup.unshift(() => browser.close());
     const page = await browser.newPage({ baseURL: origin });
@@ -192,8 +178,32 @@ test("browser approval and fresh CLI logins preserve account-scoped retries acro
     await page.getByRole("button", { name: "Continue with GitHub" }).waitFor();
     const login = await signIn("developer");
     await page.context().addCookies(login.cookies);
-    await checkAccount(page, terminal);
+    const queued = await checkAccount(page, terminal);
+    const other = await signIn("other");
+    const otherPage = await browser.newPage({ baseURL: origin });
+    otherPage.setDefaultTimeout(8_000);
+    await otherPage.context().addCookies(other.cookies);
+    await checkPreferences({
+      db,
+      userId: login.user.id,
+      page,
+      otherPage,
+      terminal,
+      second,
+      response,
+      whileSignedOut: queued.whileSignedOut,
+    });
+    await queued.replay();
+    await signOut(page, terminal);
+    expect((await second.exec("logout", origin)).exit).toBe(0);
+    web.kill();
+    await web.exited;
+    const offline = await terminal.exec("models", origin);
+    expect(offline.exit).toBe(0);
+    expect(offline.stdout).toContain("age ");
+    expect(offline.stdout).toContain("Account access is unverified");
+    expect(offline.stdout).toContain(secondModel);
   } finally {
     for (const close of cleanup) await close();
   }
-}, 60_000);
+}, 90_000);
