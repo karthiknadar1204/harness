@@ -1,8 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverWorkspace, type GitStatus, getGitStatus } from "../src/index.ts";
+import {
+  discoverWorkspace,
+  type GitStatus,
+  getGitStatus,
+  registerWorkspace,
+} from "../src/index.ts";
 
 const directories: string[] = [];
 
@@ -130,4 +143,27 @@ test("rejects a Git worktree root that differs from the approved folder", async 
   const workspace = await discoverWorkspace(root);
   git(root, "config", "core.worktree", tempDirectory());
   expect(await getGitStatus(workspace)).toEqual({ kind: "unknown" });
+});
+
+test("identities persist across subdirectories but stay separate for clones and profiles", async () => {
+  const root = repository();
+  git(root, "commit", "--allow-empty", "-m", "initial");
+  const clone = join(tempDirectory(), "other");
+  git(root, "clone", "--local", root, clone);
+  const stateDir = tempDirectory();
+  const identify = async (cwd: string, profile: string) => {
+    const workspace = await discoverWorkspace(cwd);
+    return registerWorkspace({ workspace, profile, stateDir });
+  };
+
+  const first = await identify(clone, "work");
+  const subdir = join(clone, "src");
+  mkdirSync(subdir);
+  expect(await identify(subdir, "work")).toEqual(first);
+  expect(await identify(clone, "personal")).not.toEqual(first);
+  const other = join(tempDirectory(), "other");
+  git(root, "clone", "--local", root, other);
+  expect(await identify(other, "work")).not.toEqual(first);
+  expect(git(clone, "status", "--porcelain")).toBe("");
+  expect(readdirSync(join(stateDir, "worktrees"))).toHaveLength(3);
 });
