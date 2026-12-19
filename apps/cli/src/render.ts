@@ -6,15 +6,20 @@ import { version } from "../package.json";
 export const versionText = `harness ${version}\n`;
 
 export const helpText = `Usage: harness [options]
+       harness <command>
 
 Show the current project and Git status after confirming the directory.
+
+  login                  Sign in through a browser
+  whoami                 Check the current CLI account
+  logout                 Revoke the current CLI session
 
   -c, --cwd <directory>  Start in a particular directory
   -h, --help             Show this help
   -v, --version          Show the installed version
 `;
 
-function printable(value: string) {
+export function printable(value: string) {
   return value.replace(
     /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
     (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`,

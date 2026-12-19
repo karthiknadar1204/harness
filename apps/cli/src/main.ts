@@ -1,4 +1,5 @@
 import { type Command, parseCommand } from "./args.ts";
+import { runAccountCommand } from "./commands/account.ts";
 import { diagnostic, helpText, versionText } from "./render.ts";
 import { start } from "./startup.ts";
 
@@ -12,6 +13,7 @@ async function main(args: string[]): Promise<number> {
   }
 
   if (command.kind === "start") return start(command.cwd);
+  if (command.kind === "account") return runAccountCommand(command.action);
   process.stdout.write(command.kind === "version" ? versionText : helpText);
   return 0;
 }
