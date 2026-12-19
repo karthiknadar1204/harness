@@ -15,6 +15,7 @@
   "dependencies": {
     "@repo/agent": "workspace:*",
     "@repo/contracts": "workspace:*",
+    "@repo/models": "workspace:*",
     "@repo/session": "workspace:*",
     "@repo/workspace": "workspace:*",
     "zod": "4.6.7"

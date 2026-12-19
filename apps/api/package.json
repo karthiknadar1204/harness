@@ -16,6 +16,7 @@
     "@repo/account-db": "workspace:*",
     "@repo/auth": "workspace:*",
     "@repo/contracts": "workspace:*",
+    "@repo/models": "workspace:*",
     "hono": "5.0.3",
     "zod": "4.6.7"
   },
