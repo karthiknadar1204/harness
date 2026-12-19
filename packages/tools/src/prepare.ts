@@ -17,7 +17,7 @@ export type ToolWorkspace = {
   protectedRoots: readonly string[];
 };
 
-function snapshot(workspace: ToolWorkspace, path: string) {
+export function snapshot(workspace: ToolWorkspace, path: string) {
   const { root, protectedRoots } = workspace;
   const rules = checkFile(root, path, protectedRoots);
   const { text, version } = readWorkspaceFile(root, path, registry.read.limitBytes);

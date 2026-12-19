@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { directoryEntries } from "./directory.ts";
 
 const directory = constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const read = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_NOCTTY;
@@ -99,7 +100,7 @@ export function workspaceIdentity(root: string) {
   return handle.rootId;
 }
 
-function openParent(root: string, path: string) {
+function relativeParts(path: string) {
   const parts = path.split("/");
   const name = parts.at(-1);
   if (
@@ -110,6 +111,37 @@ function openParent(root: string, path: string) {
   ) {
     throw new Error("Expected a workspace-relative file name.");
   }
+  return { parts, name };
+}
+
+export function listWorkspaceDirectory(root: string, path: string, limit: number) {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid directory limit.");
+  const parts = path === "." ? [] : relativeParts(path).parts;
+  using folder = openDirectory(root, parts);
+  const entries = [];
+  let truncated = false;
+  for (const entry of directoryEntries(folder.fd)) {
+    if (entries.length === limit) {
+      truncated = true;
+      break;
+    }
+    if (entry.name.includes("\uFFFD")) continue;
+    const file = lstatSync(join(folder.location, entry.name), {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    if (!file || file.dev !== folder.device) continue;
+    if (entry.directory ? file.isDirectory() : file.isFile() && file.nlink === 1n)
+      entries.push(entry);
+  }
+  if (revision(requireCurrent(folder.location, folder.fd)) !== folder.version)
+    throw new Error("Workspace directory changed.");
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return { entries, truncated };
+}
+
+function openParent(root: string, path: string) {
+  const { parts, name } = relativeParts(path);
   const folder = openDirectory(root, parts.slice(0, -1));
   return {
     ...folder,

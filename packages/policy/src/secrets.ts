@@ -4,7 +4,7 @@ const assignment =
 const credential =
   /\b(?:Bearer|Basic)\s+\S+|:\/\/[^/\s@]+@|--(?:password|token|api-key|secret)\s+\S+/i;
 const token =
-  /\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|github_pat_|glpat-|xox[baprs]-|sk-|[sr]k_live_|AIza)[a-zA-Z0-9_-]{12,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)/;
+  /\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|github_pat_|vck_|glpat-|xox[baprs]-|sk-|[sr]k_live_|AIza)[a-zA-Z0-9_-]{12,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)/;
 
 function closesQuote(line: string, quote: string) {
   for (let i = 0; i < line.length; i++) {

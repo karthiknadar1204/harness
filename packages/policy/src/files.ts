@@ -65,8 +65,13 @@ function missing(error: unknown) {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-function requirePublicPath(root: string, path: string, protectedRoots: readonly string[]) {
-  const parts = path.split("/");
+function requirePublicPath(
+  root: string,
+  path: string,
+  protectedRoots: readonly string[],
+  directory: boolean,
+) {
+  const parts = directory && path === "." ? [] : path.split("/");
   if (
     !isAbsolute(root) ||
     path.length > 4096 ||
@@ -158,8 +163,8 @@ function readRules(root: string, path: string, depth: number) {
 
 type Rules = NonNullable<ReturnType<typeof readRules>>;
 
-function requireIncluded(rules: Rules[], parts: string[], depth: number) {
-  const suffix = depth === parts.length - 1 ? "" : "/";
+function requireIncluded(rules: Rules[], parts: string[], depth: number, directory: boolean) {
+  const suffix = directory ? "/" : "";
   for (const mode of ["sensitive", "insensitive"] as const) {
     let ignored = false;
     for (const rule of rules) {
@@ -171,8 +176,13 @@ function requireIncluded(rules: Rules[], parts: string[], depth: number) {
   }
 }
 
-export function checkFile(root: string, path: string, protectedRoots: readonly string[]) {
-  const parts = requirePublicPath(root, path, protectedRoots);
+function checkPath(
+  root: string,
+  path: string,
+  protectedRoots: readonly string[],
+  directory: boolean,
+) {
+  const parts = requirePublicPath(root, path, protectedRoots, directory);
   const versions: string[] = [];
   const exclude = gitExcludes(root, path, versions);
   for (const name of [".gitignore", ".ignore"]) {
@@ -181,12 +191,20 @@ export function checkFile(root: string, path: string, protectedRoots: readonly s
       const file = readRules(root, exclude, 0);
       if (file) rules.push(file);
     }
-    for (let depth = 0; depth < parts.length; depth++) {
+    const levels = parts.length + (directory ? 1 : 0);
+    for (let depth = 0; depth < levels; depth++) {
       const file = readRules(root, join(...parts.slice(0, depth), name), depth);
       if (file) rules.push(file);
-      requireIncluded(rules, parts, depth);
+      if (depth < parts.length) requireIncluded(rules, parts, depth, depth + 1 < levels);
     }
     versions.push(...rules.map((rule) => rule.version));
   }
   return fingerprint(versions);
+}
+
+export function checkFile(root: string, path: string, protectedRoots: readonly string[]) {
+  return checkPath(root, path, protectedRoots, false);
+}
+export function checkDirectory(root: string, path: string, protectedRoots: readonly string[]) {
+  return checkPath(root, path, protectedRoots, true);
 }

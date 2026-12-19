@@ -17,6 +17,7 @@ import { join } from "node:path";
 import {
   createWorkspaceFile,
   inspectNewFile,
+  listWorkspaceDirectory,
   readWorkspaceFile,
   workspaceIdentity,
 } from "../src/paths.ts";
@@ -147,11 +148,38 @@ test("a missing parent must not look like an absent ignore file", () => {
   expect(() => inspectNewFile(tree.root, "missing/new")).toThrow("directory");
 });
 
+test("directory listings use bounded, sorted regular entries without following links", () => {
+  using tree = fixture();
+  const { root, outside } = tree;
+  writeFileSync(join(root, "src/ż.ts"), "visible");
+  writeFileSync(join(root, "src/a.ts"), "visible");
+  writeFileSync(join(outside, "private"), "private");
+  linkSync(join(outside, "private"), join(root, "src/hard"));
+  symlinkSync(outside, join(root, "link"));
+  symlinkSync(join(outside, "private"), join(root, "src/alias"));
+  expect(listWorkspaceDirectory(root, ".", 10)).toEqual({
+    entries: [{ name: "src", directory: true }],
+    truncated: false,
+  });
+  expect(listWorkspaceDirectory(root, "src", 10)).toEqual({
+    entries: [
+      { name: "a.ts", directory: false },
+      { name: "ż.ts", directory: false },
+    ],
+    truncated: false,
+  });
+  expect(listWorkspaceDirectory(root, "src", 1).truncated).toBe(true);
+  expect(() => listWorkspaceDirectory(root, "src", 0)).toThrow();
+  for (const path of ["link", "src/../", "src/", "/etc", "src/a.ts", "./src", ".."])
+    expect(() => listWorkspaceDirectory(root, path, 10)).toThrow();
+});
+
 test("directory swaps during reads never expose files through a link", async () => {
   using tree = fixture();
   const { root, outside } = tree;
   writeFileSync(join(root, "src/note"), "public");
   writeFileSync(join(outside, "note"), "private");
+  writeFileSync(join(outside, "hidden"), "private");
   const run = `
     import {renameSync,symlinkSync,unlinkSync} from "node:fs";
     for(let i = 0; i < 500; i++) {
@@ -172,7 +200,11 @@ test("directory swaps during reads never expose files through a link", async () 
     const ready = await swap.stdout.getReader().read();
     expect(ready.done).toBe(false);
     const observed = new Set<string>();
+    const listed = new Set<string>();
     for (let i = 0; i < 250; i++) {
+      try {
+        for (const entry of listWorkspaceDirectory(root, "src", 8).entries) listed.add(entry.name);
+      } catch {}
       try {
         observed.add(readWorkspaceFile(root, "src/note", 16).text);
       } catch {}
@@ -180,6 +212,7 @@ test("directory swaps during reads never expose files through a link", async () 
     expect(await swap.exited).toBe(0);
     expect(await swap.stderr.text()).toBe("");
     expect([...observed].every((text) => text === "public")).toBe(true);
+    expect([...listed].every((name) => name === "note")).toBe(true);
     expect(readWorkspaceFile(root, "src/note", 16).text).toBe("public");
   } finally {
     if (swap.exitCode === null) swap.kill();

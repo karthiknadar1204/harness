@@ -259,3 +259,7 @@ test("external Git metadata is never followed while workspace ignore files still
   expect(() => checkFile(root, "internal.txt", [])).toThrow("ignored");
   expect(() => checkFile(root, ".git", [])).toThrow();
 });
+
+test("unlabeled Gateway keys are removed before inspection", () => {
+  expect(filterSecrets(`vck_${"example".repeat(5)}`)).toBe("[REDACTED]");
+});

@@ -11,6 +11,9 @@ async function git(root: string, ...args: string[]) {
         PATH: process.env.PATH,
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: devNull,
+        GIT_ATTR_NOSYSTEM: "1",
+        GIT_NO_LAZY_FETCH: "1",
+        GIT_ALLOW_PROTOCOL: "",
         GIT_CEILING_DIRECTORIES: dirname(root),
         GIT_OPTIONAL_LOCKS: "0",
         GIT_TERMINAL_PROMPT: "0",
@@ -31,6 +34,20 @@ async function git(root: string, ...args: string[]) {
   return code === 0 && !errors ? output : null;
 }
 
+async function safeStatusConfig(root: string) {
+  const keys = await git(root, "config", "--no-includes", "--null", "--name-only", "--list");
+  if (!keys) return false;
+  return !keys
+    .split("\0")
+    .some(
+      (key) =>
+        /^(?:filter|include|includeif)\./i.test(key) ||
+        /^core\.(?:attributesfile|excludesfile|worktree)$/i.test(key) ||
+        /^diff\..*\.(?:command|textconv)$/i.test(key) ||
+        /^(?:remote\..*\.promisor|extensions\.partialclone)$/i.test(key),
+    );
+}
+
 export async function getGitStatus(workspace: Workspace): Promise<GitStatus> {
   if (workspace.kind !== "git") return { kind: "unknown" };
   const { root } = workspace;
@@ -38,13 +55,14 @@ export async function getGitStatus(workspace: Workspace): Promise<GitStatus> {
     const checkout = await git(root, "rev-parse", "--show-toplevel");
     if (checkout?.replace(/\r?\n$/, "") !== root) return { kind: "unknown" };
 
+    if (!(await safeStatusConfig(root))) return { kind: "unknown" };
     const output = await git(
       root,
       "status",
       "--porcelain=v2",
       "--branch",
       "--no-ahead-behind",
-      "--ignore-submodules=dirty",
+      "--ignore-submodules=all",
       "--untracked-files=normal",
     );
     if (!output) return { kind: "unknown" };

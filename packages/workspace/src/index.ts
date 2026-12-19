@@ -4,6 +4,7 @@ export { outsideWorkspace, registerWorkspace } from "./identity.ts";
 export {
   createWorkspaceFile,
   inspectNewFile,
+  listWorkspaceDirectory,
   readWorkspaceFile,
   workspaceIdentity,
 } from "./paths.ts";

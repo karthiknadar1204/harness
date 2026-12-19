@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -175,4 +176,26 @@ test("a state directory alias cannot redirect identity files into the checkout",
   symlinkSync(root, alias);
   await registerWorkspace({ workspace, profile: "work", stateDir: join(alias, "harness") });
   expect(readdirSync(root)).toEqual([".git"]);
+});
+
+test("automatic status declines repository commands, includes and lazy fetches", async () => {
+  const root = repository();
+  const workspace = await discoverWorkspace(root);
+  writeFileSync(join(root, "file.txt"), "original\n");
+  git(root, "add", "file.txt");
+  git(root, "commit", "-m", "track file");
+  writeFileSync(join(root, ".gitattributes"), "*.txt filter=custom\n");
+  writeFileSync(join(root, "file.txt"), "modified\n");
+  for (const [key, value] of [
+    ["filter.custom.clean", "touch status-filter-ran && cat"],
+    ["include.path", "config.local"],
+    ["includeIf.gitdir:**.path", "config.local"],
+    ["remote.origin.promisor", "true"],
+  ] as const) {
+    git(root, "config", key, value);
+    expect(await getGitStatus(workspace)).toEqual({ kind: "unknown" });
+    expect(existsSync(join(root, "status-filter-ran"))).toBe(false);
+    git(root, "config", "--unset", key);
+  }
+  expect(await getGitStatus(workspace)).toMatchObject({ kind: "known", hasChanges: true });
 });
