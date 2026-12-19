@@ -69,6 +69,7 @@ test("context scopes project guidance to the trusted path and keeps excluded con
     "src/AGENTS.md",
     "src/receipts/AGENTS.md",
     "root listing",
+    "listing src",
     "prompt",
   ]);
   const serialized = JSON.stringify(messages);
@@ -151,7 +152,8 @@ test("reserves the output and counting margin while keeping only intact observat
   write("src/latest.ts", "export const answer = 42");
   await inspect({ tool: "read", path: "src/old.ts", start: 1, end: 1 });
   await inspect({ tool: "read", path: "src/latest.ts", start: 1, end: 1 });
-  const { messages, manifest } = await buildContext(input);
+  const { messages, manifest, evidence } = await buildContext(input);
+  expect(evidence.map((file) => file.path)).toEqual(["src/latest.ts"]);
   expect(messages.filter((m) => m.role === "assistant")).toHaveLength(1);
   expect(messages.at(-1)?.content).toContain("answer = 42");
   expect(JSON.stringify(messages)).not.toContain("src/old.ts");

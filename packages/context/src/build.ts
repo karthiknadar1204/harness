@@ -149,6 +149,28 @@ export async function buildContext(input: ContextInput) {
     content: JSON.stringify({ rootEntries: entries }),
   };
   if (reserve(summary)) guidance.push(summary);
+  const directories = entries.filter((entry) => /^(?:src|lib|test|tests|__tests__)\/$/.test(entry));
+  const inspected = new Set(
+    actions.flatMap((entry) => entry.result.files.map((file) => file.path)),
+  );
+  for (const directory of directories.slice(0, 4)) {
+    const path = directory.slice(0, -1);
+    const listing = await inspectWorkspace(workspace, { tool: "list", path }, signal).catch(
+      () => null,
+    );
+    if (!listing) continue;
+    const files = filterSecrets(listing.text)
+      .split("\n")
+      .filter((file) => !inspected.has(file))
+      .slice(0, 12);
+    if (!files.length) continue;
+    const item: Item = {
+      source: `listing ${path}`,
+      role: "user",
+      content: JSON.stringify({ directory, entries: files }),
+    };
+    if (reserve(item)) guidance.push(item);
+  }
   const prior = relevantHistory(user.content, history, plan)
     .filter((item) => reserve(item))
     .reverse();

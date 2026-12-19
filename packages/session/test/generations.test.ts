@@ -170,3 +170,65 @@ test("context steps share one parent, replay one verified answer and keep provid
   expect(approvePlan(reopened, scope.conversationId, run.turn.id)).toBe(false);
   expect(listUsage(reopened, scope.conversationId)).toHaveLength(2);
 });
+
+test("approval survives older context eviction without authorizing a new plan or a different connection", async () => {
+  using f = await fixture();
+  const { db, input } = f;
+  const toPlan = commitCommand(db, {
+    key: operationKeySchema.parse("switch"),
+    input: "/mode plan",
+    execute: (state) => {
+      const requestId = operationKeySchema.parse("switch");
+      return {
+        state: { ...state, mode: "plan" },
+        events: [
+          { type: "started", command: "mode", requestId, sequence: 1, version: 1 },
+          { type: "message", text: "Plan", requestId, sequence: 2, version: 1 },
+          { type: "finished", outcome: "success", exitCode: 0, requestId, sequence: 3, version: 1 },
+        ],
+      };
+    },
+  });
+  if (!("events" in toPlan)) throw new Error("Expected Plan");
+  const state = toPlan.state;
+  for (let i = 0; i < 9; i++) {
+    const key = operationKeySchema.parse(`request-${i}`);
+    const context = { ...input, key, state, modelId: input.request.modelId, cwd: "src" };
+    const run = beginContext(db, context);
+    if (run.kind !== "created") throw new Error(run.kind);
+    expect(beginContext(db, { ...context, cwd: "test" }).kind).toBe("conflict");
+    finishContext(db, run.turn, {
+      reason: "complete",
+      files: [],
+      events: [
+        { type: "start", callId: key, seq: 1 },
+        { type: "text", text: `plan-${i}`, callId: key, seq: 2 },
+        {
+          type: "finish",
+          callId: key,
+          seq: 3,
+          reason: "stop",
+          usage: {
+            costUsd: null,
+            inputTokens: 1,
+            outputTokens: 2,
+            cacheReadTokens: null,
+            cacheWriteTokens: null,
+            reasoningTokens: null,
+          },
+        },
+      ],
+    });
+    if (i === 0) expect(approvePlan(db, state.conversationId, run.turn.id)).toBe(true);
+  }
+  const scope = {
+    conversationId: state.conversationId,
+    connection: input.connection,
+    destination: input.destination,
+  };
+  const prior = contextHistory(db, scope);
+  expect(prior).toHaveLength(7);
+  expect(prior.filter((item) => item.approved).map((item) => item.assistant)).toEqual(["plan-0"]);
+  expect(contextHistory(db, { ...scope, connection: "managed" })).toEqual([]);
+  expect(lastContext(db, state.conversationId)?.approved).toBe(false);
+});
