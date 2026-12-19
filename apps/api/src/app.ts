@@ -3,6 +3,7 @@ import type { Auth } from "@repo/auth";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { accountRoutes } from "./routes/account.ts";
+import { operationRoutes } from "./routes/operations.ts";
 
 export function createApp({ auth, db }: { auth: Auth; db: AccountDatabase }) {
   const app = new Hono();
@@ -10,7 +11,7 @@ export function createApp({ auth, db }: { auth: Auth; db: AccountDatabase }) {
   app.get("/health", (c) => c.json({ status: "ok" }));
   app.get("/ready", async (c) => {
     try {
-      await db.$client.query('SELECT id FROM "device_code" LIMIT 0');
+      await db.$client.query("SELECT 1 FROM device_code, operations, operation_attempts LIMIT 0");
       return c.json({ status: "ready" });
     } catch {
       return c.json({ status: "unavailable" }, 503);
@@ -23,5 +24,6 @@ export function createApp({ auth, db }: { auth: Auth; db: AccountDatabase }) {
   });
   app.use("/api/auth/*", bodyLimit({ maxSize: 16 * 1024 }));
   app.route("/api", accountRoutes(auth));
+  app.route("/api", operationRoutes(auth, db));
   return app;
 }

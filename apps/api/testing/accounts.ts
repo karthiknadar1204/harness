@@ -17,12 +17,16 @@ export async function testAccounts(db: AccountDatabase, origin: string) {
   });
   const { test } = await fixture.$context;
 
-  async function signIn(name: string) {
-    const user = await test.saveUser(test.createUser({ name, email: `${name}@example.com` }));
-    const login = await test.login({ userId: user.id });
-    login.headers.set("origin", origin);
-    return login;
+  async function login(userId: string) {
+    const session = await test.login({ userId });
+    session.headers.set("origin", origin);
+    return session;
   }
 
-  return { auth, signIn };
+  async function signIn(name: string) {
+    const user = await test.saveUser(test.createUser({ name, email: `${name}@example.com` }));
+    return login(user.id);
+  }
+
+  return { auth, signIn, login };
 }

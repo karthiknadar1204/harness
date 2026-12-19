@@ -18,6 +18,7 @@ export {
   heartbeatAttempt,
   reconcileAttempt,
   startAttempt,
+  type Transaction,
 } from "./attempts.ts";
 
 type OperationRequest = {
