@@ -31,7 +31,7 @@ type SavedInput = { input: string; fingerprint: string };
 type SavedResult = { checkpoint: string; events: string; digest: string };
 type SavedRun = SavedInput & SavedResult & { createdAt: number };
 
-function activeCommandState(db: Database) {
+export function activeCommandState(db: Database) {
   const row = db
     .query<CommandState & { digest: string }, []>(`
       SELECT conversation_id AS conversationId, mode, model_id AS modelId, digest

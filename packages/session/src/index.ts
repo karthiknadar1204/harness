@@ -1,5 +1,6 @@
 export { commitCommand, readCommandState, recentInputs } from "./commands.ts";
 export { type AccountScope, openAccountJournal, openJournal } from "./db.ts";
+export { recordDecision, type ToolDecision } from "./decisions.ts";
 export { listEvents } from "./events.ts";
 export { listModelChanges, readTurnModel, type TurnModels } from "./model-events.ts";
 export {
