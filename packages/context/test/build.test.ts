@@ -1,0 +1,225 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { generationRequestSchema, maxInputBytes } from "@repo/contracts/generations";
+import { type Inspection, inspectWorkspace } from "@repo/tools";
+import { workspaceIdentity } from "@repo/workspace";
+import { buildContext, type ContextInput } from "../src/index.ts";
+
+function fixture() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "harness-context-")));
+  const root = join(home, "shop");
+  const cwd = join(root, "src", "receipts");
+  mkdirSync(cwd, { recursive: true });
+  const workspace = {
+    root,
+    identity: workspaceIdentity(root),
+    protectedRoots: [join(root, "storage")],
+  };
+  const input: ContextInput = {
+    workspace,
+    cwd,
+    mode: "ask",
+    prompt: "How does the receipt total work?",
+    history: [],
+    plan: null,
+    actions: [],
+    contextWindow: 32000,
+    outputTokens: 1024,
+    signal: AbortSignal.timeout(5000),
+  };
+  function write(path: string, content: string) {
+    const absolute = join(root, path);
+    mkdirSync(dirname(absolute), { recursive: true });
+    writeFileSync(absolute, content);
+  }
+  async function inspect(action: Inspection) {
+    const result = await inspectWorkspace(workspace, action, input.signal);
+    input.actions.push({ action, result });
+  }
+  return {
+    input,
+    write,
+    inspect,
+    [Symbol.dispose]() {
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
+test("context scopes project guidance to the trusted path and keeps excluded content out", async () => {
+  using fixtureData = fixture();
+  const { input, write } = fixtureData;
+  write("AGENTS.md", "Root conventions\napi_key=leaked");
+  write("src/AGENTS.md", "Use project naming.");
+  write("src/receipts/AGENTS.md", "Report monetary values in cents.");
+  write("../AGENTS.md", "Outside workspace");
+  write(".agents/skills/example/SKILL.md", "Inherited skill");
+  write("sibling/AGENTS.md", "Unrelated folder");
+  write("sibling/data.js", "Unrelated code");
+  write("debug.log", "Unrelated log");
+  write(".env", "private");
+  write("storage/details", "Private state");
+  const { messages, manifest } = await buildContext(input);
+  const names = manifest.map((m) => m.source);
+  expect(names).toEqual([
+    "system",
+    "AGENTS.md",
+    "src/AGENTS.md",
+    "src/receipts/AGENTS.md",
+    "root listing",
+    "prompt",
+  ]);
+  const serialized = JSON.stringify(messages);
+  expect(serialized).toContain("Root conventions");
+  expect(serialized).toContain("Report monetary values in cents");
+  expect(serialized).toContain("[REDACTED]");
+  expect(serialized).not.toMatch(
+    /leaked|Outside workspace|Unrelated|Inherited skill|\.agents|debug\.log|\.env|storage/,
+  );
+  expect(serialized).not.toContain(input.workspace.root);
+  expect(messages.filter((m) => m.role === "system")).toHaveLength(1);
+  expect(messages[0]?.content).not.toContain("Root conventions");
+});
+
+test("ignored, symlinked and inherited skill instructions never become guidance", async () => {
+  using data = fixture();
+  const { input, write } = data;
+  write(".gitignore", "src/receipts/AGENTS.md\n");
+  write("src/receipts/AGENTS.md", "Ignored");
+  write("../outside.md", "Outside");
+  symlinkSync(
+    join(input.workspace.root, "..", "outside.md"),
+    join(input.workspace.root, "src", "AGENTS.md"),
+  );
+  const result = await buildContext(input);
+  expect(JSON.stringify(result)).not.toMatch(/Ignored|Outside/);
+  write(".agents/skills/AGENTS.md", "Inherited");
+  input.cwd = join(input.workspace.root, ".agents", "skills");
+  expect(JSON.stringify(await buildContext(input))).not.toContain("Inherited");
+});
+
+test("plan includes prior evidence, relevant history, approved plan and exact action pairs", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  write(
+    "src/formatter.ts",
+    "export const cents = (value:number)=>value / 100;\nconst password = 'leaked';\n",
+  );
+  input.mode = "plan";
+  input.plan = "Test cents first.\npassword=leaked";
+  input.history = [
+    { user: "Investigate the receipt", assistant: "Look at cents.\napi_key=leaked" },
+    { user: "Style the login form", assistant: "Change the login layout." },
+  ];
+  await inspect({ tool: "read", path: "src/formatter.ts", start: 1, end: 2 });
+  const { messages, manifest } = await buildContext(input);
+  const text = JSON.stringify(messages);
+  expect(messages[0]?.content).toContain("## Changes");
+  expect(messages[0]?.content).toContain("## Dependencies");
+  expect(messages[0]?.content).toContain("## Risks");
+  expect(messages[0]?.content).toContain("## Checks");
+  expect(text).toContain("Test cents first.");
+  expect(text).toContain("Look at cents.");
+  expect(text).not.toMatch(/login layout|leaked/);
+  expect(messages.at(-2)?.role).toBe("assistant");
+  expect(messages.at(-2)?.content).toContain("src/formatter.ts");
+  expect(messages.at(-1)?.role).toBe("user");
+  expect(messages.at(-1)?.content).toContain("export const cents");
+  expect(manifest.at(-1)?.source).toContain("src/formatter.ts");
+  expect(manifest.length).toBe(messages.length);
+  expect(
+    generationRequestSchema.safeParse({
+      mode: input.mode,
+      modelId: "openai/gpt-5-mini",
+      purpose: "plan",
+      tools: false,
+      callId: "plan-test",
+      messages,
+      maxOutputTokens: input.outputTokens,
+    }).success,
+  ).toBe(true);
+});
+
+test("reserves the output and counting margin while keeping only intact observations and the latest evidence", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  input.contextWindow = 4096;
+  input.outputTokens = 512;
+  write("src/old.ts", "x".repeat(2800));
+  write("src/latest.ts", "export const answer = 42");
+  await inspect({ tool: "read", path: "src/old.ts", start: 1, end: 1 });
+  await inspect({ tool: "read", path: "src/latest.ts", start: 1, end: 1 });
+  const { messages, manifest } = await buildContext(input);
+  expect(messages.filter((m) => m.role === "assistant")).toHaveLength(1);
+  expect(messages.at(-1)?.content).toContain("answer = 42");
+  expect(JSON.stringify(messages)).not.toContain("src/old.ts");
+  const tokens = manifest.reduce((n, item) => n + item.tokens, 0);
+  expect(tokens + input.outputTokens + Math.ceil(input.contextWindow / 10)).toBeLessThanOrEqual(
+    input.contextWindow,
+  );
+  expect(tokens).toBeGreaterThan(messages.reduce((n, m) => n + Buffer.byteLength(m.content), 0));
+  input.actions.reverse();
+  await expect(buildContext(input)).rejects.toThrow("Latest result");
+});
+
+test("invalid limits, oversized multibyte prompts and stale workspace trust stop assembly", async () => {
+  using data = fixture();
+  const { input } = data;
+  await expect(buildContext({ ...input, cwd: dirname(input.workspace.root) })).rejects.toThrow(
+    "outside",
+  );
+  await expect(buildContext({ ...input, signal: AbortSignal.abort() })).rejects.toThrow();
+  await expect(buildContext({ ...input, outputTokens: 0 })).rejects.toThrow("limits");
+  await expect(
+    buildContext({ ...input, contextWindow: 128000, prompt: "🙂".repeat(maxInputBytes / 4) }),
+  ).rejects.toThrow("budget");
+  await expect(
+    buildContext({ ...input, workspace: { ...input.workspace, identity: null } }),
+  ).rejects.toThrow("changed");
+});
+
+test("more than 23 inspections retain complete recent action and result pairs within the request contract", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  write(
+    "src/receipt.ts",
+    Array.from({ length: 28 }, (_, i) => `export const receipt${i + 1} = ${i};`).join("\n"),
+  );
+  for (let line = 1; line <= 28; line++)
+    await inspect({ tool: "read", path: "src/receipt.ts", start: line, end: line });
+  const { messages, manifest } = await buildContext(input);
+  expect(messages).toHaveLength(48);
+  expect(messages.at(-1)?.content).toContain("receipt28");
+  expect(messages.some((message) => message.content.includes("receipt1 = "))).toBe(false);
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== "assistant") continue;
+    expect(messages[index + 1]?.role).toBe("user");
+    expect(messages[index + 1]?.content).toContain(
+      `receipt${JSON.parse(message.content).actions[0].start} =`,
+    );
+  }
+  expect(manifest.length).toBe(messages.length);
+});
+
+test("approved plans and project guidance take precedence over older observations", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  input.contextWindow = 4096;
+  input.outputTokens = 512;
+  input.mode = "code";
+  input.plan = `Review planned changes. ${"x".repeat(440)}`;
+  input.history.push({ user: "Explain the receipt", assistant: input.plan });
+  write("AGENTS.md", "Review boundaries.");
+  write("src/old.ts", "a".repeat(720));
+  write("src/new.ts", "const next = 1;");
+  await inspect({ tool: "read", path: "src/old.ts", start: 1, end: 1 });
+  await inspect({ tool: "read", path: "src/new.ts", start: 1, end: 1 });
+  const { messages } = await buildContext(input);
+  const text = JSON.stringify(messages);
+  expect(text.match(/Review planned changes/g)).toHaveLength(1);
+  expect(text).toContain("Review boundaries.");
+  expect(text).toContain("const next = 1;");
+  expect(text).not.toContain("src/old.ts");
+});

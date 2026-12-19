@@ -6,6 +6,7 @@
       "apps/api/**",
       "packages/account-db/**",
       "packages/auth/**",
+      "packages/context/**",
       "packages/contracts/**",
       "packages/models/**",
       "packages/policy/**",

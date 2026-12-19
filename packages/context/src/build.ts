@@ -1,0 +1,159 @@
+import type { GenerationRequest } from "@repo/contracts/generations";
+import { filterSecrets } from "@repo/policy";
+import {
+  type Inspection,
+  type InspectionResult,
+  inspectWorkspace,
+  type ToolWorkspace,
+} from "@repo/tools";
+import { workspaceIdentity } from "@repo/workspace";
+import { assemble, contextBudget, type Item } from "./budget.ts";
+import { instructions, projectGuidance } from "./instructions.ts";
+
+type Observation = { action: Inspection; result: InspectionResult };
+export type ContextInput = {
+  workspace: ToolWorkspace;
+  cwd: string;
+  mode: GenerationRequest["mode"];
+  prompt: string;
+  correction?: string;
+  history: { user: string; assistant: string }[];
+  plan: string | null;
+  actions: Observation[];
+  contextWindow: number;
+  outputTokens: number;
+  signal: AbortSignal;
+};
+
+function observation({ action, result }: Observation, position: number): Item[] {
+  const { text, files, truncated, next } = result;
+  const source =
+    action.tool === "git-status" ? action.tool : `${action.tool} ${filterSecrets(action.path)}`;
+  const ranges = files.map(({ path, start, end }) => ({ path: filterSecrets(path), start, end }));
+  const content = JSON.stringify({
+    result: { text: filterSecrets(text), ranges, truncated, next: next && filterSecrets(next) },
+  });
+  const request = JSON.stringify({ actions: [action] }, (_, value) =>
+    typeof value === "string" ? filterSecrets(value) : value,
+  );
+  return [
+    { source: `action ${position}`, role: "assistant", content: request },
+    { source, role: "user", content },
+  ];
+}
+
+const commonWords = new Set([
+  "could",
+  "does",
+  "have",
+  "that",
+  "their",
+  "them",
+  "these",
+  "this",
+  "those",
+  "what",
+  "when",
+  "where",
+  "which",
+  "will",
+  "with",
+  "would",
+  "about",
+  "please",
+  "explain",
+]);
+
+function keywords(text: string) {
+  return (text.toLowerCase().match(/[\p{L}\d_]{4,}/gu) ?? []).filter(
+    (word) => !commonWords.has(word),
+  );
+}
+
+function relevantHistory(prompt: string, history: ContextInput["history"], plan: string | null) {
+  const terms = new Set(keywords(prompt));
+  const items: Item[] = [];
+  for (const [i, entry] of history.slice(-8).reverse().entries()) {
+    if (entry.assistant === plan) continue;
+    const user = filterSecrets(entry.user);
+    const assistant = filterSecrets(entry.assistant);
+    const text = `${user} ${assistant}`;
+    if (
+      !keywords(text).some((word) => terms.has(word)) &&
+      !(i === 0 && /\b(it|this|that|those|these|them|continue|above)\b/i.test(prompt))
+    )
+      continue;
+    items.push({
+      source: `history ${history.length - i}`,
+      role: "user",
+      content: JSON.stringify({ previousRequest: user, previousAnswer: assistant }),
+    });
+    if (items.length === 2) break;
+  }
+  return items;
+}
+
+export async function buildContext(input: ContextInput) {
+  const {
+    workspace,
+    cwd,
+    mode,
+    prompt,
+    history,
+    plan,
+    actions,
+    contextWindow,
+    outputTokens,
+    signal,
+  } = input;
+  signal.throwIfAborted();
+  const { reserve } = contextBudget(contextWindow, outputTokens);
+  const system = instructions(mode);
+  if (input.correction) system.content += `\n${input.correction}`;
+  const user: Item = { role: "user", content: filterSecrets(prompt), source: "prompt" };
+  if (!user.content.trim() || !user.content.isWellFormed() || user.content.includes("\0"))
+    throw new Error("Invalid context prompt.");
+  if (!reserve(system, user)) throw new RangeError("Prompt exceeds the context budget.");
+  if (workspace.identity !== workspaceIdentity(workspace.root))
+    throw new Error("Workspace changed.");
+  const latest = actions.at(-1);
+  const evidence = latest ? [...latest.result.files] : [];
+  const observations = latest ? observation(latest, actions.length) : [];
+  if (!reserve(...observations)) throw new RangeError("Latest result exceeds the context budget.");
+  const guidance: Item[] = [];
+  if (plan) {
+    const item: Item = {
+      source: "approved plan",
+      role: "user",
+      content: JSON.stringify({ approvedPlan: filterSecrets(plan) }),
+    };
+    if (reserve(item)) guidance.push(item);
+  }
+  for (const item of projectGuidance(workspace, cwd).reverse()) {
+    if (reserve(item)) guidance.unshift(item);
+  }
+  for (let index = actions.length - 2; index >= 0; index--) {
+    const entry = actions[index];
+    if (!entry) continue;
+    const pair = observation(entry, index + 1);
+    if (reserve(...pair)) {
+      observations.unshift(...pair);
+      evidence.push(...entry.result.files);
+    }
+  }
+  const list = await inspectWorkspace(workspace, { tool: "list", path: "." }, signal);
+  const entries = filterSecrets(list.text).split("\n").slice(0, 24);
+  const summary: Item = {
+    source: "root listing",
+    role: "user",
+    content: JSON.stringify({ rootEntries: entries }),
+  };
+  if (reserve(summary)) guidance.push(summary);
+  const prior = relevantHistory(user.content, history, plan)
+    .filter((item) => reserve(item))
+    .reverse();
+  signal.throwIfAborted();
+  if (workspace.identity !== workspaceIdentity(workspace.root))
+    throw new Error("Workspace changed.");
+  return { ...assemble([system, ...guidance, ...prior, user, ...observations]), evidence };
+}

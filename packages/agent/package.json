@@ -19,6 +19,11 @@
   "dependencies": {
     "@repo/contracts": "workspace:*",
     "@repo/models": "workspace:*",
-    "@repo/session": "workspace:*"
+    "@repo/session": "workspace:*",
+    "@repo/context": "workspace:*",
+    "@repo/tools": "workspace:*",
+    "@repo/workspace": "workspace:*",
+    "@repo/policy": "workspace:*",
+    "zod": "4.6.7"
   }
 }
