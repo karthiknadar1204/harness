@@ -8,7 +8,9 @@
   },
   "scripts": {
     "lint": "biome check .",
-    "check-types": "tsc --noEmit"
+    "check-types": "tsc --noEmit",
+    "build": "bun run scripts/build.ts",
+    "test:terminal": "bun test ./test/terminal"
   },
   "dependencies": {
     "@repo/agent": "workspace:*",
