@@ -45,7 +45,7 @@
     "test": {
       "cache": false
     },
-    "test:terminal": {
+    "@repo/cli#test:terminal": {
       "dependsOn": [
         "build"
       ],

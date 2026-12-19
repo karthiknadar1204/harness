@@ -9,7 +9,8 @@
     "dev": "bun --watch src/server.ts",
     "start": "bun run src/server.ts",
     "test": "bun test ./test",
-    "test:integration": "bun test ./integration --timeout 20000"
+    "test:integration": "bun test ./integration --timeout 20000",
+    "test:e2e": "bun test ./e2e"
   },
   "dependencies": {
     "@repo/account-db": "workspace:*",
