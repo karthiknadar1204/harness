@@ -1,13 +1,11 @@
 import { type Command, parseCommand } from "./args.ts";
 import { runAccountCommand } from "./commands/account.ts";
-import { runExec } from "./commands/exec.ts";
 import { listModels } from "./commands/models.ts";
 import { runPreference } from "./commands/models-set.ts";
 import { providerCommand } from "./commands/provider.ts";
 import { queueTurn } from "./commands/queue.ts";
 import { diagnostic, helpText, versionText } from "./render.ts";
 import { loadSettings } from "./settings.ts";
-import { start } from "./startup.ts";
 
 async function main(args: string[]): Promise<number> {
   let command: Command;
@@ -18,8 +16,10 @@ async function main(args: string[]): Promise<number> {
     return 2;
   }
 
-  if (command.kind === "start")
+  if (command.kind === "start") {
+    const { start } = await import("./startup.ts");
     return start(command.cwd, command.account, command.provider, command.context ?? false);
+  }
   if (command.kind === "provider") {
     const { profile } = await loadSettings();
     process.stdout.write(`${await providerCommand(command.action, profile)}\n`);
@@ -27,7 +27,10 @@ async function main(args: string[]): Promise<number> {
   }
   if (command.kind === "models") return listModels(command);
   if (command.kind === "models-set" || command.kind === "models-get") return runPreference(command);
-  if (command.kind === "exec") return runExec(command);
+  if (command.kind === "exec") {
+    const { runExec } = await import("./commands/exec.ts");
+    return runExec(command);
+  }
   if (command.kind === "queue") return queueTurn(command);
   if (command.kind === "account") return runAccountCommand(command.action);
   process.stdout.write(command.kind === "version" ? versionText : helpText);

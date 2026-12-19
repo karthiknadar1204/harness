@@ -102,11 +102,16 @@ function providerFixture() {
   return { ...terminal, profile, run, status };
 }
 
-test("a key must be one nonempty line on standard input, never an argument or TTY", () => {
+test("setting a provider key refuses a TTY", () => {
   using cli = providerFixture();
   const tty = cli.launch(cli.repo, set, []);
   expect(tty.code).toBe(1);
   expect(tty.text).toContain("standard input");
+  expect(existsSync(cli.state)).toBe(false);
+});
+
+test("provider credentials cannot be supplied in arguments", () => {
+  using cli = providerFixture();
   for (const args of [
     [...set, "sensitive-input"],
     [...clear, "--key=sensitive-input"],
@@ -117,6 +122,11 @@ test("a key must be one nonempty line on standard input, never an argument or TT
     expect(result.code).toBe(2);
     expect(result.text).not.toContain("sensitive-input");
   }
+  expect(existsSync(cli.state)).toBe(false);
+});
+
+test("setting a provider key requires one nonempty line on standard input", () => {
+  using cli = providerFixture();
   for (const input of [
     "",
     "sensitive-input\0",
