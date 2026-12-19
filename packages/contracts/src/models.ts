@@ -98,3 +98,21 @@ export const catalogueSchema = z
   )
   .refine((value) => fingerprint(value.models) === value.revision, "Catalogue revision mismatch.");
 export type Catalogue = z.infer<typeof catalogueSchema>;
+
+export const modelSelectionSchema = z.strictObject({
+  source: z.enum(["explicit", "conversation", "profile", "account", "default"]),
+  model: modelSchema,
+  catalogueRevision: revision,
+  connection: z.enum(["local", "managed"]),
+  route: z.strictObject({
+    gateway: z.literal("vercel-ai-gateway"),
+    allowFallbacks: z.literal(false),
+  }),
+  budget: z
+    .strictObject({
+      inputTokens: z.int().nonnegative(),
+      reservedOutputTokens: z.int().positive(),
+    })
+    .nullable(),
+});
+export type ModelSelection = z.infer<typeof modelSelectionSchema>;
