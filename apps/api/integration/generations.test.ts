@@ -221,6 +221,7 @@ test("dropping an SSE connection preserves the attempt, replay cursor and cancel
     const first = await fetch(endpoint, { headers });
     expect(first.headers.get("content-type")).toBe("text/event-stream");
     expect(first.headers.get("cache-control")).toContain("no-store");
+    expect(first.headers.get("cache-control")).toContain("no-transform");
     if (!first.body) throw new Error("No stream body");
     const reader = first.body.getReader();
     const start = new TextDecoder().decode((await reader.read()).value);
@@ -239,6 +240,7 @@ test("dropping an SSE connection preserves the attempt, replay cursor and cancel
     channel.emit({ type: "text", text: "hello\nthere" });
     headers.set("Last-Event-ID", "1");
     const retry = await fetch(endpoint, { headers });
+    expect(retry.headers.get("cache-control")).toContain("no-transform");
     const stopped = new Promise<void>((resolve) =>
       channel.signal.addEventListener("abort", () => resolve(), { once: true }),
     );

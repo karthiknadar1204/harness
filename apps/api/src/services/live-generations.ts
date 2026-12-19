@@ -86,7 +86,7 @@ export class GenerationChannel {
         this.#listeners--;
       }
     });
-    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("Cache-Control", "private, no-store, no-transform");
     response.headers.set("X-Accel-Buffering", "no");
     return response;
   }
