@@ -35,6 +35,15 @@ const commands = {
   new: "/new            Start a new conversation in Ask mode",
   exit: "/exit           Close Harness",
 } satisfies Partial<Record<CommandName, string>>;
+const tools = [
+  "Interactive tools · paths start at the project root",
+  "/read <path>                 Read a text file up to 64 KiB",
+  "/create <path> <text>        Create a file, up to 4 KiB, without overwriting",
+  "/run bun --version           Check the isolated runtime",
+  "/run bun ./file.ts           Run a script on read-only copies",
+  "/run bun test ./a.test.ts    List extra input files after the entry point",
+  "Create and run require Code mode and approval each time. Network disabled.",
+];
 const success = { outcome: "success", exitCode: 0 } as const;
 const invalid = { outcome: "invalid", exitCode: 2 } as const;
 
@@ -94,7 +103,12 @@ export function runCommand({ context, state, input, requestId }: Request): Step 
     );
   switch (verb) {
     case "/help":
-      return message("help", ["Commands", ...Object.values(commands)].join("\n"), success, state);
+      return message(
+        "help",
+        ["Commands", ...Object.values(commands), "", ...tools].join("\n"),
+        success,
+        state,
+      );
     case "/status":
       return {
         state,

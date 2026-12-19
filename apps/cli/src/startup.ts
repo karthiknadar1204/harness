@@ -1,18 +1,29 @@
-import { discoverWorkspace, getGitStatus } from "@repo/workspace";
+import { discoverWorkspace, getGitStatus, workspaceIdentity } from "@repo/workspace";
 import { openController } from "./commands/registry.ts";
 import { confirmDirectory, renderProject } from "./render.ts";
 import { loadSettings } from "./settings.ts";
 
+function identify(root: string) {
+  try {
+    return workspaceIdentity(root);
+  } catch {
+    return null;
+  }
+}
+
 export async function start(cwd: string, managed: boolean): Promise<number> {
   const settings = await loadSettings();
   const workspace = await discoverWorkspace(cwd);
+  const identity = identify(workspace.root);
   if (!confirmDirectory(workspace.root)) {
     process.stderr.write("Directory not trusted. Exiting.\n");
     return 1;
   }
 
+  if (identity !== identify(workspace.root))
+    throw new Error("Workspace changed during confirmation. Start again.");
   const git = workspace.kind === "git" ? await getGitStatus(workspace) : null;
-  using controller = await openController({ workspace, settings, managed });
+  using controller = await openController({ workspace, settings, managed, identity });
   const state = controller.readState();
   const { profile, mode } = controller.status(state);
   const header = renderProject({ workspace, git, profile, mode });

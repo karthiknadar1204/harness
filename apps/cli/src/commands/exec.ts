@@ -51,7 +51,12 @@ export async function runExec(command: ExecCommand) {
     return 2;
   }
   const settings = await loadSettings();
-  using controller = await openController({ workspace, settings, managed: command.account });
+  using controller = await openController({
+    workspace,
+    settings,
+    managed: command.account,
+    identity: null,
+  });
   const { events } = controller.execute(input.data, command.requestId, null);
   return writeResult(events, command.json);
 }

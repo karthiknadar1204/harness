@@ -13,6 +13,17 @@ Use /help, /status, /model, /mode, /new or /exit. Inference is unavailable.
 Enter submits, Ctrl+J adds a line, ↑ recalls history and Ctrl+C cancels.
 Ctrl+D exits an empty prompt. Inputs and results are saved locally.
 
+Interactive tools use paths relative to the confirmed project root.
+  /read <path>                 Read a text file up to 64 KiB in any mode
+  /create <path> <text>        Create a new file in Code mode after review
+  /run bun --version           Check the isolated Bun runtime in Code mode
+  /run bun ./app.ts            Run a script using only the files listed
+  /run bun test ./a.test.ts    Append dependency paths to include them
+
+Tools require an interactive terminal. Each write and process needs approval.
+Processes use local Docker with external networking disabled.
+The journal saves tool decisions without tool arguments or output.
+
   login                  Sign in through a browser
   whoami                 Check the current CLI account
   logout                 Revoke the current CLI session

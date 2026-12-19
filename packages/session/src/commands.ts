@@ -15,13 +15,16 @@ import {
   retryWindowMs,
 } from "@repo/contracts/operations";
 import { requireScope } from "./db.ts";
+import type { ToolDecision } from "./decisions.ts";
 import { immediate } from "./transaction.ts";
 
 type Request = {
   key: OperationKey;
   input: string;
-  execute: (state: CommandState) => { state: CommandState; events: CommandEvents };
-};
+} & (
+  | { execute: (state: CommandState) => { state: CommandState; events: CommandEvents } }
+  | { unattended: ToolDecision["tool"]; events: CommandEvents }
+);
 
 type Result =
   | { kind: "created" | "replay"; events: CommandEvents; state: CommandState }
@@ -116,7 +119,9 @@ function existing(db: Database, key: OperationKey, input: string): Result | null
     .get(key);
   if (!row) return null;
   if (Date.now() - row.createdAt >= retryWindowMs) return { kind: "expired" };
-  if (readInput(row) !== input) return { kind: "conflict" };
+  const matches =
+    row.input === "" ? row.fingerprint === fingerprint({ key, input }) : readInput(row) === input;
+  if (!matches) return { kind: "conflict" };
   return {
     kind: "replay",
     state: savedState(row),
@@ -132,11 +137,25 @@ export function commitCommand(db: Database, request: Request): Result {
     const prior = existing(db, key, input);
     if (prior) return prior;
     const previous = activeCommandState(db);
-    const result = request.execute(previous ? { ...previous } : initialState());
+    const current = previous ? { ...previous } : initialState();
+    const result =
+      "unattended" in request
+        ? { state: current, events: request.events }
+        : request.execute(current);
     const state = commandStateSchema.parse(result.state);
     const events = validatedEvents(key, result.events);
     const now = Date.now();
     saveState(db, previous, state, now);
+    const withheld = "unattended" in request;
+    const inputDigest = withheld ? fingerprint({ key, input }) : fingerprint(input);
+    if (withheld) {
+      if (events[2].outcome !== "error") throw new Error("Unattended tools must be refused.");
+      db.run(
+        `INSERT INTO tool_decisions (request_id,conversation_id,mode,tool,digest,decision,created_at)
+        VALUES(?,?,?,?,?,'unattended',?)`,
+        [randomUUID(), state.conversationId, state.mode, request.unattended, inputDigest, now],
+      );
+    }
     const checkpoint = JSON.stringify(state);
     const output = JSON.stringify(events);
     db.run(
@@ -147,8 +166,8 @@ export function commitCommand(db: Database, request: Request): Result {
       [
         key,
         state.conversationId,
-        input,
-        fingerprint(input),
+        withheld ? "" : input,
+        inputDigest,
         output,
         checkpoint,
         fingerprint({ checkpoint, events: output }),
@@ -163,7 +182,7 @@ export function recentInputs(db: Database, conversationId: string) {
   requireScope(db, "project");
   using rows = db.prepare<SavedInput, [string]>(`
     SELECT input,fingerprint FROM command_runs
-    WHERE conversation_id=? AND json_extract(events,'$[0].command') NOT IN ('cancel','disconnect','exit','new')
+    WHERE conversation_id=? AND input<>'' AND json_extract(events,'$[0].command') NOT IN ('cancel','disconnect','exit','new')
     ORDER BY id DESC LIMIT 50
   `);
   const history: string[] = [];

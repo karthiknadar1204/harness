@@ -7,12 +7,16 @@ import {
 } from "@earendil-works/pi-tui";
 import { type CommandEvents, type CommandState, commandInputSchema } from "@repo/contracts/events";
 import { maxPromptLength, operationKeySchema } from "@repo/contracts/operations";
+import type { PendingTool, ToolResult } from "@repo/tools";
 import { type Controller, ConversationChanged } from "../commands/registry.ts";
+import { toolName } from "../commands/tools.ts";
 import { modeLabel, renderResult } from "../render/command.ts";
 import { diagnostic } from "../render.ts";
+import { approvalPanel } from "./approval.ts";
 import { accent, emphasis, muted, promptEditor, safeText, warning } from "./editor.ts";
 import { modelPicker } from "./picker.ts";
 import { type StopCode, terminalSignals } from "./signals.ts";
+import { renderTool } from "./tool-result.ts";
 
 export async function runTerminal(controller: Controller, initial: CommandState) {
   const tui = new TuiMainScreen(new ProcessTerminal(), false, controller.directory);
@@ -22,6 +26,7 @@ export async function runTerminal(controller: Controller, initial: CommandState)
   const done = Promise.withResolvers<CommandEvents>();
   let closing = false;
   let picking = false;
+  let work: { abort: AbortController; finished: Promise<void> } | null = null;
   let state = initial;
   let editor = promptEditor(tui, controller.history(state), submit);
 
@@ -59,15 +64,16 @@ export async function runTerminal(controller: Controller, initial: CommandState)
   function stop(code: StopCode) {
     if (closing) return;
     closing = true;
-    try {
-      done.resolve(controller.interrupt(code));
-    } catch (error) {
-      done.reject(error);
-    }
+    work?.abort.abort();
+    done.resolve(Promise.resolve(work?.finished).then(() => controller.interrupt(code)));
   }
 
   function cancel() {
     if (closing) return;
+    if (work) {
+      work.abort.abort();
+      return;
+    }
     try {
       const events = controller.interrupt(130);
       reload();
@@ -76,6 +82,48 @@ export async function runTerminal(controller: Controller, initial: CommandState)
     } catch (error) {
       done.reject(error);
     }
+  }
+
+  function displayTool(result: ToolResult) {
+    if (closing) return;
+    if (result.kind === "changed") reload();
+    append(`\n${renderTool(result)}\n`);
+    edit();
+  }
+
+  async function reviewTool(action: PendingTool, signal: AbortSignal) {
+    const choice = Promise.withResolvers<Parameters<PendingTool["respond"]>[0]>();
+    const panel = approvalPanel(action.review, choice.resolve);
+    const cancelled = () => choice.resolve("cancel");
+    signal.addEventListener("abort", cancelled, { once: true });
+    controls.clear();
+    controls.addChild(panel);
+    tui.setFocus(panel);
+    tui.requestRender();
+    const answer = await choice.promise;
+    signal.removeEventListener("abort", cancelled);
+    controls.clear();
+    const progress = new Text(muted("Running locally  ·  Ctrl+C cancels"), 0, 0);
+    controls.addChild(progress);
+    tui.setFocus(progress);
+    tui.requestRender();
+    displayTool(await action.respond(answer));
+  }
+
+  function beginTool(input: string) {
+    const abort = new AbortController();
+    const action = controller.tool(input, state, abort.signal);
+    if (action.kind !== "review") return displayTool(action);
+    const finished = reviewTool(action, abort.signal)
+      .catch(() => {
+        if (closing) return;
+        append(warning("Tool failed. Check the workspace before retrying."));
+        edit();
+      })
+      .finally(() => {
+        work = null;
+      });
+    work = { abort, finished };
   }
 
   function show(events: CommandEvents, input: string) {
@@ -107,13 +155,14 @@ export async function runTerminal(controller: Controller, initial: CommandState)
   }
 
   function submit(input: string) {
-    if (closing || !input.trim()) return;
+    if (closing || work || !input.trim()) return;
     try {
       if (!commandInputSchema.safeParse(input).success) {
         append(warning(`Enter at most ${maxPromptLength} characters without NUL bytes.`));
         tui.requestRender();
         return;
       }
+      if (toolName(input)) return beginTool(input);
       const key = operationKeySchema.parse(crypto.randomUUID());
       const result = controller.execute(input, key, state);
       if (result.state) state = result.state;
@@ -134,7 +183,7 @@ export async function runTerminal(controller: Controller, initial: CommandState)
       cancel();
       return { consume: true };
     }
-    if (matchesKey(data, "ctrl+d") && !picking && !editor.getText()) {
+    if (matchesKey(data, "ctrl+d") && !picking && !work && !editor.getText()) {
       submit("/exit");
       return { consume: true };
     }

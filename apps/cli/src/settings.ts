@@ -38,6 +38,7 @@ export async function loadSettings() {
   const profile = settings.profile ?? "default";
   return {
     profile,
+    configDir: join(configHome, "harness"),
     profileModel: settings.profiles?.[profile]?.model ?? null,
     stateDir: join(stateHome, "harness"),
   };
