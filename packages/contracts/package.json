@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./events": "./src/events.ts",
     "./account": "./src/account.ts",
     "./operations": "./src/operations.ts",
     "./models": "./src/models.ts",
