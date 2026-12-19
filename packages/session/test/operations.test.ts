@@ -10,6 +10,7 @@ import {
   retryWindowMs,
   type TurnIntent,
 } from "@repo/contracts/operations";
+import { bundledCatalogue } from "@repo/models/catalogue";
 import {
   cancelOperation,
   finishAttempt,
@@ -40,17 +41,25 @@ const leaseMs = 30_000;
 const success = { status: "succeeded", resultId: "result-1" } as const;
 const verified = { status: "not-applied", evidenceId: "check-1" } as const;
 
+const scope = {
+  kind: "project",
+  profile: "work",
+  worktreeId: "f".repeat(64),
+  account,
+} satisfies JournalScope;
+const models = {
+  scope,
+  catalogue: bundledCatalogue(),
+  profile: null,
+  account: null,
+  allowedModels: null,
+};
+
 function fixture() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "harness-session-")));
   homes.push(home);
   const root = join(home, "project");
   mkdirSync(root);
-  const scope = {
-    kind: "project",
-    profile: "work",
-    worktreeId: "f".repeat(64),
-    account,
-  } satisfies JournalScope;
   return { stateDir: join(home, "state"), root, scope };
 }
 
@@ -59,7 +68,7 @@ afterEach(() => {
 });
 
 function submit(db: Database) {
-  const result = submitTurn(db, { key, intent });
+  const result = submitTurn(db, models, { key, intent });
   if (result.kind !== "created") throw new Error(result.kind);
   return result;
 }
@@ -75,7 +84,7 @@ test("a failed event insert rolls back the turn, conversation and request togeth
     "CREATE TRIGGER reject_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'event failed'); END;",
   );
   expect(() => submit(db)).toThrow("event failed");
-  for (const table of ["events", "turns", "operations", "conversations"]) {
+  for (const table of ["events", "model_events", "turns", "operations", "conversations"]) {
     expect(db.query(`SELECT * FROM ${table}`).all()).toEqual([]);
   }
   db.exec("DROP TRIGGER reject_event");
@@ -83,8 +92,8 @@ test("a failed event insert rolls back the turn, conversation and request togeth
   expect(listEvents(db, turn.receipt.id, 0)).toMatchObject([
     { sequence: 1, status: "claimed", attempt: 0 },
   ]);
-  expect(submitTurn(db, { key, intent })).toEqual({ ...turn, kind: "replay" });
-  expect(submitTurn(db, { key, intent: { ...intent, mode: "code" } })).toEqual({
+  expect(submitTurn(db, models, { key, intent })).toEqual({ ...turn, kind: "replay" });
+  expect(submitTurn(db, models, { key, intent: { ...intent, mode: "code" } })).toEqual({
     kind: "conflict",
   });
 });
@@ -96,18 +105,18 @@ test("a conversation has one active turn and accepts only tasks that belong to i
     key: operationKeySchema.parse("next"),
     intent: { ...intent, conversationId, taskId },
   };
-  expect(submitTurn(db, next).kind).toBe("busy");
+  expect(submitTurn(db, models, next).kind).toBe("busy");
   expect(cancelOperation(db, receipt.id)).toBe(true);
   expect(cancelOperation(db, receipt.id)).toBe(false);
   expect(startAttempt(db, receipt.id, leaseMs)).toBeNull();
-  expect(submitTurn(db, { ...next, intent: { ...next.intent, taskId: randomUUID() } }).kind).toBe(
-    "not-found",
-  );
-  const second = submitTurn(db, next);
+  expect(
+    submitTurn(db, models, { ...next, intent: { ...next.intent, taskId: randomUUID() } }).kind,
+  ).toBe("not-found");
+  const second = submitTurn(db, models, next);
   if (second.kind !== "created") throw new Error(second.kind);
   expect(second.taskId).toBe(taskId);
   expect(cancelOperation(db, second.receipt.id)).toBe(true);
-  const third = submitTurn(db, {
+  const third = submitTurn(db, models, {
     key: operationKeySchema.parse("third"),
     intent: { ...intent, conversationId },
   });
@@ -125,7 +134,7 @@ test("a process exit preserves committed intent, discards incomplete writes and 
   const script = `
     import {openJournal,submitTurn,startAttempt} from "./src/index.ts";
     const db=await openJournal(${JSON.stringify(settings)});
-    const {receipt}=submitTurn(db,${JSON.stringify({ key, intent })});
+    const {receipt}=submitTurn(db,${JSON.stringify(models)},${JSON.stringify({ key, intent })});
     if(!startAttempt(db,receipt.id,1)) process.exit(1);
     db.exec("BEGIN IMMEDIATE; INSERT INTO conversations VALUES ('interrupted',0)");
     process.exit(42);
@@ -139,7 +148,7 @@ test("a process exit preserves committed intent, discards incomplete writes and 
   using db = await openJournal(settings);
   expect(db.query("SELECT count(*) AS n FROM conversations").get()).toEqual({ n: 1 });
   expect(recoverExpired(db)).toEqual([]);
-  const retry = submitTurn(db, { key, intent });
+  const retry = submitTurn(db, models, { key, intent });
   if (retry.kind !== "replay") throw new Error(retry.kind);
   const { id } = retry.receipt;
   expect(retry.receipt).toMatchObject({ status: "uncertain", attempt: 1 });
@@ -148,11 +157,12 @@ test("a process exit preserves committed intent, discards incomplete writes and 
     intent,
     kind: "turn",
     receipt: retry.receipt,
+    selection: retry.selection,
   });
   expect(startAttempt(db, id, leaseMs)).toBeNull();
   expect(cancelOperation(db, id)).toBe(false);
   expect(
-    submitTurn(db, {
+    submitTurn(db, models, {
       key: operationKeySchema.parse("another"),
       intent: { ...intent, conversationId: retry.conversationId },
     }).kind,
@@ -195,7 +205,7 @@ test("a retry cannot switch accounts, profiles, servers, or use changed local in
   }
   db.exec("UPDATE operations SET intent='{}'");
   expect(() => readPending(db, scope, id)).toThrow("input has changed");
-  expect(() => submit(db)).toThrow("project journal");
+  expect(() => submit(db)).toThrow("changed");
   using project = await openJournal(settings);
   expect(() => reservePreference(project, preference)).toThrow("account journal");
 });
@@ -217,12 +227,12 @@ test("an expired worker cannot update a newer attempt or replay an expired termi
   expect(finishAttempt(db, previous, success)).toBe(false);
   expect(heartbeatAttempt(db, previous, leaseMs)).toBe(false);
   expect(finishAttempt(db, active, { status: "failed" })).toBe(true);
-  expect(submitTurn(db, { key, intent })).toMatchObject({
+  expect(submitTurn(db, models, { key, intent })).toMatchObject({
     kind: "replay",
     receipt: { id, status: "failed" },
   });
   db.query("UPDATE operations SET updated_at=? WHERE id=?").run(Date.now() - retryWindowMs, id);
-  expect(submitTurn(db, { key, intent }).kind).toBe("expired");
+  expect(submitTurn(db, models, { key, intent }).kind).toBe("expired");
   expect(db.query("SELECT count(*) AS n FROM operations").get()).toEqual({ n: 1 });
 });
 
@@ -279,7 +289,7 @@ test("independent processes cannot append two live turns to the same conversatio
     const script = `
       import {openJournal,submitTurn} from "./src/index.ts";
       const db = await openJournal(${JSON.stringify(settings)});
-      console.log(submitTurn(db,${JSON.stringify(request)}).kind);
+      console.log(submitTurn(db,${JSON.stringify(models)},${JSON.stringify(request)}).kind);
       db.close();
     `;
     const child = Bun.spawn([process.execPath, "-e", script], {

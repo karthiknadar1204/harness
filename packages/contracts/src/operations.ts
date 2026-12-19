@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { accountOriginSchema } from "./account.ts";
+import { modelIdSchema } from "./models.ts";
 
 export const operationKeySchema = z
   .string()
@@ -55,6 +56,7 @@ export const maxPromptLength = 65536;
 
 export const turnIntentSchema = z
   .strictObject({
+    modelId: modelIdSchema.optional(),
     prompt: z
       .string()
       .min(1)

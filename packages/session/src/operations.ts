@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
+import type { ModelSelection } from "@repo/contracts/models";
 import {
   fingerprint,
   type JournalScope,
@@ -13,6 +14,7 @@ import {
   turnIntentSchema,
 } from "@repo/contracts/operations";
 import { appendState } from "./events.ts";
+import { planTurn, readTurnModel, recordSelection, type TurnModels } from "./model-events.ts";
 import { type Attempt, markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
@@ -25,7 +27,10 @@ type Operation = {
 type Turn = { conversationId: string; turnId: string; taskId: string };
 type Claim = { kind: "created" | "replay"; receipt: OperationReceipt };
 type Collision = { kind: "conflict" | "expired" };
-type SubmissionResult = (Claim & Turn) | Collision | { kind: "busy" | "not-found" };
+type SubmissionResult =
+  | (Claim & Turn & { selection: ModelSelection | null })
+  | Collision
+  | { kind: "busy" | "not-found" };
 
 export function getReceipt(db: Database, id: string) {
   return immediate(db, () => {
@@ -34,26 +39,42 @@ export function getReceipt(db: Database, id: string) {
   });
 }
 
-export function readPending(db: Database, scope: JournalScope, id: string) {
+function verifyScope(db: Database, scope: JournalScope) {
   const digest = fingerprint(journalScopeSchema.parse(scope));
+  if (!db.query("SELECT 1 FROM journal_scope WHERE digest = ?").get(digest)) {
+    throw new Error("Account or workspace changed. Switch back to the original scope.");
+  }
+}
+
+export function readPending(db: Database, scope: JournalScope, id: string) {
   return immediate(db, () => {
-    if (!db.query("SELECT 1 FROM journal_scope WHERE digest = ?").get(digest)) {
-      throw new Error("Account or workspace changed. Switch back to the original scope.");
-    }
+    verifyScope(db, scope);
     markExpired(db);
     const row = db
       .query<
-        { kind: OperationKind; key: OperationKey; intent: string; fingerprint: string },
+        {
+          kind: OperationKind;
+          key: OperationKey;
+          intent: string;
+          fingerprint: string;
+          turnId: string | null;
+        },
         [string]
       >(`
-      SELECT kind,request_key AS key,intent,fingerprint FROM operations
+      SELECT kind,request_key AS key,intent,fingerprint,turn_id AS turnId FROM operations
       WHERE id = ? AND status IN ('claimed','running','uncertain')
     `)
       .get(id);
     if (!row) return null;
     const intent: unknown = JSON.parse(row.intent);
     if (fingerprint(intent) !== row.fingerprint) throw new Error("The saved input has changed.");
-    return { kind: row.kind, key: row.key, intent, receipt: readReceipt(db, id) };
+    return {
+      kind: row.kind,
+      key: row.key,
+      intent,
+      receipt: readReceipt(db, id),
+      selection: row.turnId ? readTurnModel(db, row.turnId) : null,
+    };
   });
 }
 
@@ -120,11 +141,13 @@ function requireScope(db: Database, kind: "project" | "account") {
 
 export function submitTurn(
   db: Database,
+  models: TurnModels,
   input: { key: OperationKey; intent: TurnIntent },
 ): SubmissionResult {
   const intent = turnIntentSchema.parse(input.intent);
   const request: Operation = { kind: "turn", key: operationKeySchema.parse(input.key), intent };
   return immediate(db, (): SubmissionResult => {
+    verifyScope(db, models.scope);
     requireScope(db, "project");
     const match = existing(db, request);
     if (match) {
@@ -136,7 +159,7 @@ export function submitTurn(
       `)
         .get(match.receipt.id);
       if (!turn) throw new Error("Missing journal turn.");
-      return { ...match, ...turn };
+      return { ...match, ...turn, selection: readTurnModel(db, turn.turnId) };
     }
 
     const conversationId = intent.conversationId ?? randomUUID();
@@ -164,13 +187,15 @@ export function submitTurn(
         return { kind: "busy" };
     }
 
+    const event = planTurn(db, models, conversationId, intent.modelId ?? null);
     const turn = { conversationId, turnId: randomUUID(), taskId: intent.taskId ?? randomUUID() };
     db.run(
       `INSERT INTO turns (id, conversation_id, task_id, position)
       SELECT ?, ?, ?, COALESCE(MAX(position), 0) + 1 FROM turns WHERE conversation_id = ?`,
       [turn.turnId, conversationId, turn.taskId, conversationId],
     );
-    return { ...insert(db, request, turn), ...turn };
+    recordSelection(db, turn.turnId, event);
+    return { ...insert(db, request, turn), ...turn, selection: event.selection };
   });
 }
 

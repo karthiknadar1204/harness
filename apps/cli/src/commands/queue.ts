@@ -1,5 +1,7 @@
 import { createSubmission } from "@repo/agent";
+import { selectionReceipt } from "@repo/contracts/models";
 import { maxPromptLength } from "@repo/contracts/operations";
+import { cacheDirectory, readCatalogue } from "@repo/models/catalogue";
 import { openJournal, submitTurn } from "@repo/session";
 import { discoverWorkspace, registerWorkspace } from "@repo/workspace";
 import { z } from "zod";
@@ -38,7 +40,13 @@ function submissionFor(command: QueueCommand, prompt: string) {
   try {
     return createSubmission({
       requestId: command.requestId,
-      intent: { prompt, mode: "ask", conversationId: command.conversationId, taskId: null },
+      intent: {
+        prompt,
+        mode: "ask",
+        conversationId: command.conversationId,
+        taskId: null,
+        ...(command.model === undefined ? {} : { modelId: command.model }),
+      },
     });
   } catch (error) {
     if (!(error instanceof z.ZodError)) throw error;
@@ -47,6 +55,8 @@ function submissionFor(command: QueueCommand, prompt: string) {
         throw new Error(
           `Enter a nonempty prompt of up to ${maxPromptLength} characters without NUL bytes.`,
         );
+      case "modelId":
+        throw new Error("--model requires an interactive creator/model ID. Run harness models.");
       case "conversationId":
         throw new Error("--conversation requires a UUID.");
       default:
@@ -57,11 +67,24 @@ function submissionFor(command: QueueCommand, prompt: string) {
   }
 }
 
-async function verifiedAccount(profile: string) {
+async function modelSource(profile: string, managed: boolean) {
+  if (!managed) {
+    const { catalogue } = await readCatalogue(cacheDirectory());
+    return { account: null, catalogue, allowedModels: null };
+  }
   const { origin, lookup } = profileSession(profile);
   const session = await lookup();
   if (!session.account) throw new Error(session.error);
-  return { origin, userId: session.account.id };
+  const { catalogue, availability } = await session.models();
+  const allowedModels = new Set(
+    catalogue.models
+      .filter(({ id }) => {
+        const status = availability.get(id)?.ask.status;
+        return status === "available" || status === "unknown";
+      })
+      .map((model) => model.id),
+  );
+  return { account: { origin, userId: session.account.id }, catalogue, allowedModels };
 }
 
 export async function queueTurn(command: QueueCommand) {
@@ -69,15 +92,23 @@ export async function queueTurn(command: QueueCommand) {
   checkTrust(workspace.root, command.trustRoot);
   const settings = await loadSettings();
   const submission = submissionFor(command, await readPrompt());
-  const account = command.account ? await verifiedAccount(settings.profile) : null;
+  const { account, catalogue, allowedModels } = await modelSource(
+    settings.profile,
+    command.account,
+  );
   const { worktreeId, profile, root } = await registerWorkspace({ workspace, ...settings });
+  const scope = { kind: "project", profile, worktreeId, account } as const;
   const db = await openJournal({
     stateDir: settings.stateDir,
     root,
-    scope: { kind: "project", profile, worktreeId, account },
+    scope,
   });
   try {
-    const result = submitTurn(db, submission);
+    const result = submitTurn(
+      db,
+      { scope, catalogue, allowedModels, profile: settings.profileModel, account: null },
+      submission,
+    );
     switch (result.kind) {
       case "busy":
         throw new Error("Conversation busy. A turn is already active.");
@@ -96,6 +127,7 @@ export async function queueTurn(command: QueueCommand) {
           turnId: result.turnId,
           operationId: result.receipt.id,
           status: result.receipt.status,
+          model: selectionReceipt(result.selection),
           replayed: result.kind === "replay",
         };
         process.stdout.write(`${JSON.stringify(receipt)}\n`);

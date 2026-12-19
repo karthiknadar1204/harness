@@ -14,6 +14,7 @@ export type ModelDefaults = {
 type SelectionInput = ModelDefaults & {
   catalogue: Catalogue;
   explicit: ModelId | null;
+  allowedModels: ReadonlySet<ModelId> | null;
   conversation: ModelId | null;
   connection: ModelSelection["connection"];
   now: number;
@@ -36,7 +37,10 @@ function choose(input: SelectionInput): { id: string; source: ModelSelection["so
   if (input.connection === "managed" && input.account?.enabled)
     return { id: input.account.modelId, source: "account" };
   const candidates = input.catalogue.models.filter(
-    (model) => budget(model) && (model.deprecatedAt === null || model.deprecatedAt > input.now),
+    (model) =>
+      (!input.allowedModels || input.allowedModels.has(model.id)) &&
+      budget(model) &&
+      (model.deprecatedAt === null || model.deprecatedAt > input.now),
   );
   const model =
     candidates.find((entry) => entry.id === "openai/gpt-5-mini") ??
@@ -52,6 +56,8 @@ export function selectModel(input: SelectionInput): ModelSelection {
   if (!model || (model.deprecatedAt !== null && model.deprecatedAt <= input.now)) {
     throw new Error("Model unavailable. Run harness models --refresh and choose another model.");
   }
+  if (input.allowedModels && !input.allowedModels.has(model.id))
+    throw new Error("Model restricted for this account. Choose another model.");
   return modelSelectionSchema.parse({
     source,
     model,

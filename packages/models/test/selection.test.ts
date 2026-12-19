@@ -25,6 +25,7 @@ const catalogue = normalizeCatalogue(
 );
 const defaults = {
   explicit: null,
+  allowedModels: null,
   conversation: null,
   profile: null,
   connection: "managed",

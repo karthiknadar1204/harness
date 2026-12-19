@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { migrateAccounts } from "@repo/account-db/migrations";
+import { modelIdSchema, selectionReceiptSchema } from "@repo/contracts/models";
 import { chromium, type Page } from "playwright";
 import { z } from "zod";
 import { createApp } from "../src/app.ts";
@@ -74,6 +75,7 @@ const queueReceipt = z.strictObject({
   taskId: z.uuid(),
   turnId: z.uuid(),
   status: z.literal("claimed"),
+  model: selectionReceiptSchema,
   replayed: z.boolean(),
 });
 
@@ -92,6 +94,11 @@ async function checkQueue(page: Page, terminal: Terminal) {
   const managed = await submit("account");
   const local = await submit("local");
   expect(managed.replayed).toBe(false);
+  expect(managed.model?.connection).toBe("managed");
+  expect(local.model?.connection).toBe("local");
+  expect(managed.model?.id).toBe(modelIdSchema.parse("anthropic/claude-sonnet-4.6"));
+  expect(local.model?.id).toBe(modelIdSchema.parse("openai/gpt-5-mini"));
+  expect((await page.request.get("/v1/models")).headers()["cache-control"]).toContain("no-store");
   expect(local.replayed).toBe(false);
   expect(local.operationId).not.toBe(managed.operationId);
   expect(local.conversationId).not.toBe(managed.conversationId);
@@ -140,7 +147,18 @@ test("browser approval and fresh CLI logins preserve account-scoped retries acro
       await web.exited;
     });
     const { auth, signIn } = await testAccounts(db, origin);
-    const api = listen(createApp({ auth, db }), 3001);
+    const api = listen(
+      createApp({
+        auth,
+        db,
+        models: {
+          catalogue: "bundled",
+          accounts: new Map(),
+          allowedModels: [modelIdSchema.parse("anthropic/claude-sonnet-4.6")],
+        },
+      }),
+      3001,
+    );
     cleanup.unshift(() => api.stop(true));
     const terminal = await createTerminal(origin);
     cleanup.unshift(terminal.close);
@@ -148,6 +166,7 @@ test("browser approval and fresh CLI logins preserve account-scoped retries acro
     cleanup.unshift(() => browser.close());
     const page = await browser.newPage({ baseURL: origin });
     page.setDefaultTimeout(8_000);
+    expect((await page.request.get("/v1/models")).status()).toBe(401);
     await page.goto("/");
     await page.getByRole("link", { name: "Verify a device" }).click();
     await page.getByRole("button", { name: "Continue with GitHub" }).waitFor();

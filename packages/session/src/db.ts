@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { fingerprint, type JournalScope, journalScopeSchema } from "@repo/contracts/operations";
 import { outsideWorkspace } from "@repo/workspace";
 import initial from "../migrations/0001.sql" with { type: "text" };
+import modelEvents from "../migrations/0002.sql" with { type: "text" };
 import { markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
@@ -87,11 +88,9 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
   if (version === 0) {
     db.exec(initial);
     db.run("INSERT INTO journal_scope (id, digest, kind) VALUES (1, ?, ?)", [digest, kind]);
-    db.exec("PRAGMA user_version = 1");
-    return;
-  }
-  if (version !== 1)
+  } else if (version !== 1 && version !== 2) {
     throw new Error("Unsupported journal version. Check your Harness installation.");
+  }
   const row = db
     .query<{ digest: string }, [string]>(
       "SELECT digest FROM journal_scope WHERE id = 1 AND kind = ?",
@@ -99,6 +98,10 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
     .get(kind);
   if (row?.digest !== digest)
     throw new Error("Journal scope does not match the selected account or workspace.");
+  if (version < 2) {
+    db.exec(modelEvents);
+    db.exec("PRAGMA user_version = 2");
+  }
 }
 
 export async function openJournal({ stateDir, root, scope }: JournalOptions): Promise<Database> {

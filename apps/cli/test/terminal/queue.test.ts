@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { selectionReceiptSchema } from "@repo/contracts/models";
 import { maxPromptLength } from "@repo/contracts/operations";
 import { z } from "zod";
 import { executable, run } from "./fixture.ts";
@@ -51,6 +52,7 @@ const receiptSchema = z.strictObject({
   turnId: z.uuid(),
   operationId: z.uuid(),
   status: z.literal("claimed"),
+  model: selectionReceiptSchema,
   replayed: z.boolean(),
 });
 

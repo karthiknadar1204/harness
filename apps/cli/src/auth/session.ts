@@ -1,4 +1,4 @@
-import { accountOrigin, currentAccount } from "./api.ts";
+import { accountOrigin, currentAccount, managedCatalogue } from "./api.ts";
 import { credentials } from "./credentials.ts";
 
 export function profileSession(profile: string) {
@@ -9,7 +9,7 @@ export function profileSession(profile: string) {
     const token = await store.read();
     if (!token) return { account: null, error: "Not signed in. Run harness login." };
     const account = await currentAccount(origin, token);
-    if (account) return { account, error: null };
+    if (account) return { account, error: null, models: () => managedCatalogue(origin, token) };
     await store.remove();
     return { account: null, error: "The CLI session expired or was revoked. Run harness login." };
   }

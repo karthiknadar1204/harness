@@ -1,4 +1,5 @@
 import { accountOriginSchema, accountSchema } from "@repo/contracts/account";
+import { managedCatalogueSchema } from "@repo/contracts/models";
 import type { z } from "zod";
 import type { SessionToken } from "./credentials.ts";
 
@@ -56,4 +57,12 @@ export async function revokeSession(origin: string, token: SessionToken): Promis
   } catch {
     return false;
   }
+}
+
+export async function managedCatalogue(origin: string, token: SessionToken) {
+  const response = await request(`${origin}/v1/models`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+  });
+  if (!response.ok) throw new Error(`Failed to load account models (HTTP ${response.status}).`);
+  return await readResponse(response, managedCatalogueSchema);
 }

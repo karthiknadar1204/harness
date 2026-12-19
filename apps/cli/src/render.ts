@@ -13,9 +13,15 @@ Show the current project and Git status after confirming the directory.
   login                  Sign in through a browser
   whoami                 Check the current CLI account
   logout                 Revoke the current CLI session
+  models                 List public language models offline
   queue                  Save an Ask prompt locally without calling a model
 
+Model catalogue options
+  --json                 Print model metadata and prices as JSON
+  --refresh              Fetch the latest public catalogue from Vercel AI Gateway
+
 Queue options
+  --model <id>           Select a model by its exact ID from harness models
   --request-id <key>     Reuse a request key when retrying the same input
   --conversation <uuid>  Submit to an existing conversation
   --account              Scope the local entry to the verified account

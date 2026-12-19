@@ -1,5 +1,6 @@
 export { openJournal } from "./db.ts";
 export { listEvents } from "./events.ts";
+export { listModelChanges, readTurnModel, type TurnModels } from "./model-events.ts";
 export {
   getReceipt,
   readPending,

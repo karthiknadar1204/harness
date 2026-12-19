@@ -155,3 +155,17 @@ export const managedCatalogueSchema = z
       availability: new Map(models.map((model) => [model.id, model.availability])),
     };
   });
+
+export const selectionReceiptSchema = modelSelectionSchema
+  .omit({ model: true, route: true })
+  .extend({
+    id: modelIdSchema,
+  })
+  .nullable();
+export function selectionReceipt(
+  selection: ModelSelection | null,
+): z.infer<typeof selectionReceiptSchema> {
+  if (!selection) return null;
+  const { model, source, connection, catalogueRevision, budget } = selection;
+  return { id: model.id, source, connection, catalogueRevision, budget };
+}

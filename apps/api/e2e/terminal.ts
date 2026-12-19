@@ -23,6 +23,7 @@ export async function createTerminal(origin: string) {
         XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
         XDG_CONFIG_HOME: home,
         XDG_STATE_HOME: join(home, "state"),
+        XDG_CACHE_HOME: join(home, "cache"),
         HARNESS_URL: service,
       },
       stdin: input === null ? "ignore" : Buffer.from(input),
