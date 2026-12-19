@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Workspace } from "./types.ts";
 
 type Registration = {
@@ -8,6 +8,22 @@ type Registration = {
   profile: string;
   stateDir: string;
 };
+
+async function resolveStorage(path: string): Promise<string> {
+  const missing: string[] = [];
+  let current = path;
+  while (true) {
+    try {
+      return join(await realpath(current), ...missing);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+      const parent = dirname(current);
+      if (parent === current) throw error;
+      missing.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
 
 export async function registerWorkspace({ workspace, profile, stateDir }: Registration) {
   const { root, kind } = workspace;
@@ -26,7 +42,7 @@ export async function registerWorkspace({ workspace, profile, stateDir }: Regist
     .digest("hex");
   const identity = { profile, root, worktreeId };
 
-  const directory = join(stateDir, "worktrees");
+  const directory = await resolveStorage(join(stateDir, "worktrees"));
   const location = relative(root, directory);
   if (!isAbsolute(location) && location.split(sep)[0] !== "..") return identity;
 

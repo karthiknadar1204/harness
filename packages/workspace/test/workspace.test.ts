@@ -167,3 +167,12 @@ test("identities persist across subdirectories but stay separate for clones and 
   expect(git(clone, "status", "--porcelain")).toBe("");
   expect(readdirSync(join(stateDir, "worktrees"))).toHaveLength(3);
 });
+
+test("a state directory alias cannot redirect identity files into the checkout", async () => {
+  const root = repository();
+  const workspace = await discoverWorkspace(root);
+  const alias = join(tempDirectory(), "storage");
+  symlinkSync(root, alias);
+  await registerWorkspace({ workspace, profile: "work", stateDir: join(alias, "harness") });
+  expect(readdirSync(root)).toEqual([".git"]);
+});
