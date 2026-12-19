@@ -50,14 +50,14 @@ test("decisions survive restarts, reject stale sessions and never grant a second
       digest: fingerprint("never save raw input"),
       decision: "approved",
     } as const;
-    expect(recordDecision(db, decision)).toBe("approved");
+    expect(recordDecision(db, () => decision)).toBe("approved");
     using second = await openJournal(settings);
-    expect(recordDecision(second, decision)).toBe("duplicate");
-    expect(recordDecision(second, { ...decision, id: crypto.randomUUID(), state: previous })).toBe(
-      "changed",
-    );
+    expect(recordDecision(second, () => decision)).toBe("duplicate");
     expect(
-      recordDecision(second, { ...decision, id: crypto.randomUUID(), decision: "denied" }),
+      recordDecision(second, () => ({ ...decision, id: crypto.randomUUID(), state: previous })),
+    ).toBe("changed");
+    expect(
+      recordDecision(second, () => ({ ...decision, id: crypto.randomUUID(), decision: "denied" })),
     ).toBe("denied");
     const rows = db.query("SELECT * FROM tool_decisions ORDER BY id").all();
     expect(rows).toHaveLength(4);

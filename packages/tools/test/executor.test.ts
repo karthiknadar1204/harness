@@ -231,3 +231,40 @@ test("a selected script receives only its approved files and never dispatches tw
     { decision: "duplicate" },
   ]);
 }, 15000);
+
+test("the final policy check follows a wait for the journal writer", async () => {
+  using t = await fixture();
+  t.mode("code");
+  const rules = join(t.root, ".gitignore");
+  writeFileSync(rules, "*.private\n");
+  const pending = t.review(creation);
+  const writer = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `
+  import {Database} from "bun:sqlite";
+  import {writeFileSync} from "node:fs";
+  const db=new Database(${JSON.stringify(t.db.filename)});
+  db.exec("BEGIN IMMEDIATE");
+  console.log("locked");
+  await Bun.sleep(250);
+  writeFileSync(${JSON.stringify(rules)},"note.txt");
+  db.exec("COMMIT");
+  db.close();
+ `,
+    ],
+    { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+  );
+  try {
+    const ready = await writer.stdout.getReader().read();
+    expect(ready.done).toBe(false);
+    const result = await pending.respond("approve");
+    expect(await writer.exited).toBe(0);
+    expect(result.kind).toBe("changed");
+    expect(existsSync(join(t.root, "note.txt"))).toBe(false);
+  } finally {
+    if (writer.exitCode === null) writer.kill();
+    await writer.exited;
+  }
+});

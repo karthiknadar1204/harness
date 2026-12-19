@@ -11,7 +11,11 @@ import { inspectNewFile, readWorkspaceFile, workspaceIdentity } from "@repo/work
 import { sandboxImage } from "@repo/workspace/sandbox";
 import { registry, type ToolCall } from "./registry.ts";
 
-export type ToolWorkspace = { root: string; identity: string; protectedRoots: readonly string[] };
+export type ToolWorkspace = {
+  root: string;
+  identity: string | null;
+  protectedRoots: readonly string[];
+};
 
 function snapshot(workspace: ToolWorkspace, path: string) {
   const { root, protectedRoots } = workspace;
@@ -62,7 +66,7 @@ export function prepare({ workspace, state, id }: Context, call: ToolCall) {
     registry[call.tool].permission,
     call.tool === "run" && call.network,
   );
-  if (permission === "deny") return null;
+  if (permission === "deny" || !workspace.identity) return null;
   try {
     const action = inspect(workspace, call);
     if (!action || workspaceIdentity(workspace.root) !== workspace.identity) return null;

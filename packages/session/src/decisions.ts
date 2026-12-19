@@ -31,10 +31,10 @@ function disposition(db: Database, request: ToolDecision) {
   return prior ? "duplicate" : decision;
 }
 
-export function recordDecision(db: Database, request: ToolDecision) {
-  const entry = schema.parse(request);
+export function recordDecision(db: Database, evaluate: () => ToolDecision) {
   return immediate(db, () => {
     requireScope(db, "project");
+    const entry = schema.parse(evaluate());
     const result = disposition(db, entry);
     db.run(
       `INSERT INTO tool_decisions(request_id,conversation_id,mode,tool,digest,decision,created_at)

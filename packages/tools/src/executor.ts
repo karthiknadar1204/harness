@@ -58,7 +58,15 @@ export function startTool(request: ToolRequest) {
   const call = parseTool(input);
   const tool = call?.tool ?? "unknown";
   function record(decision: ToolDecision["decision"], digest: string) {
-    return recordDecision(db, { id, state, tool, digest, decision });
+    return recordDecision(db, () => {
+      if (decision === "approved" || decision === "allowed") {
+        const next = parseTool(request.input);
+        const current = next && request.interactive ? prepare(request, next) : null;
+        const version = current?.kind === "read" ? current.version : current?.digest;
+        if (version !== digest) return { id, state, tool, digest, decision: "changed" };
+      }
+      return { id, state, tool, digest, decision };
+    });
   }
   const summary = fingerprint({ id, tool });
   function stop(reason: "denied" | "changed" | "cancelled" | "unattended") {
@@ -77,7 +85,9 @@ export function startTool(request: ToolRequest) {
       return { kind: result === "duplicate" ? "duplicate" : "changed" } as const;
     return { ...action, trust: "untrusted" } as const;
   }
-  const { digest, review } = action;
+  const approved = action;
+  const { digest } = approved;
+  const review = structuredClone(action.review);
   const view = fingerprint(review);
   let settled = false;
   async function respond(choice: Choice) {
@@ -85,15 +95,11 @@ export function startTool(request: ToolRequest) {
     settled = true;
     if (signal.aborted || choice === "cancel") return stop("cancelled");
     if (choice !== "approve") return stop("denied");
-    const next = parseTool(request.input);
-    if (!next || !request.interactive || fingerprint(review) !== view) return stop("changed");
-    const confirmed = prepare(request, next);
-    if (!confirmed || confirmed.kind === "read" || confirmed.digest !== digest)
-      return stop("changed");
+    if (fingerprint(review) !== view) return stop("changed");
     const result = record("approved", digest);
     if (result !== "approved")
       return { kind: result === "duplicate" ? "duplicate" : "changed" } as const;
-    return perform(confirmed, signal);
+    return perform(approved, signal);
   }
   return { kind: "review", review, respond } as const;
 }
