@@ -7,6 +7,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 
@@ -52,6 +53,15 @@ def drive(actions):
                 child.send_signal(signal.SIGWINCH)
             elif "signal" in action:
                 child.send_signal(signal.Signals[action["signal"]])
+            elif "write" in action:
+                name = action["write"]["path"]
+                if not name or os.path.basename(name) != name or name in (".", ".."):
+                    raise ValueError("Expected a fixture file name")
+                with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=".", delete=False
+                ) as entry:
+                    entry.write(action["write"]["text"])
+                os.replace(entry.name, name)
             elif "exec" in action:
                 subprocess.run(
                     [sys.argv[1], "exec", "--trust-root", os.getcwd(), action["exec"]],

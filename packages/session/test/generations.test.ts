@@ -17,6 +17,7 @@ import {
   openJournal,
   readCommandState,
   readGeneration,
+  readProposal,
   recordContextStep,
 } from "../src/index.ts";
 
@@ -172,6 +173,68 @@ test("context steps share one parent, replay one verified answer and keep provid
   expect(contextHistory(reopened, { ...scope, destination: "other" })).toEqual([]);
   expect(approvePlan(reopened, scope.conversationId, run.turn.id)).toBe(false);
   expect(listUsage(reopened, scope.conversationId)).toHaveLength(2);
+});
+
+test("a proposal survives restart and remains bound to its Code conversation and request", async () => {
+  using f = await fixture();
+  const { db, input } = f;
+  const requestId = operationKeySchema.parse("switch-code");
+  const selected = commitCommand(db, {
+    key: requestId,
+    input: "/mode code",
+    execute: (state) => ({
+      state: { ...state, mode: "code" },
+      events: [
+        { type: "started", command: "mode", requestId, sequence: 1, version: 1 },
+        { type: "message", text: "Code", requestId, sequence: 2, version: 1 },
+        { type: "finished", outcome: "success", exitCode: 0, requestId, sequence: 3, version: 1 },
+      ],
+    }),
+  });
+  if (!("state" in selected)) throw new Error("Code mode unavailable.");
+  const { state } = selected;
+  const target = { path: "src/price.ts", start: 1, end: 2, version: "a".repeat(64) };
+  const edits = [{ path: target.path, before: "price * 10", after: "price * 100" }];
+  const context = { ...input, state, cwd: "", modelId: input.request.modelId };
+  const run = beginContext(db, context);
+  if (run.kind !== "created") throw new Error(run.kind);
+  const { key: callId } = context;
+  const { conversationId } = state;
+  expect(readProposal(db, conversationId, callId)).toBeNull();
+  finishContext(db, run.turn, {
+    reason: "complete",
+    files: [target, { ...target, path: "src/other.ts" }],
+    edits,
+    events: [
+      { type: "start", seq: 1, callId },
+      { type: "text", seq: 2, callId, text: "Pending approval." },
+      {
+        type: "finish",
+        seq: 3,
+        callId,
+        reason: "stop",
+        usage: {
+          inputTokens: 4,
+          outputTokens: 1,
+          cacheReadTokens: null,
+          cacheWriteTokens: null,
+          reasoningTokens: null,
+          costUsd: null,
+        },
+      },
+    ],
+  });
+  using reopened = await openJournal(f.options);
+  expect(beginContext(reopened, context)).toMatchObject({ kind: "replay", result: { edits } });
+  expect(readProposal(reopened, conversationId, callId)).toEqual({
+    id: run.turn.id,
+    edits,
+    files: [target],
+  });
+  expect(readProposal(reopened, crypto.randomUUID(), callId)).toBeNull();
+  expect(readProposal(reopened, conversationId, "other")).toBeNull();
+  db.run(`UPDATE context_runs SET result=json_set(result,'$.edits[0].after','changed')`);
+  expect(() => readProposal(reopened, conversationId, callId)).toThrow("receipt changed");
 });
 
 test("approval survives older context eviction without authorizing a new plan or a different connection", async () => {

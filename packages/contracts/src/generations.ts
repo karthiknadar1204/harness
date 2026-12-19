@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { inspectionFormatSchema } from "./inspection.ts";
 
-export { type InspectionFormat, inspectionFormats, inspectionOverhead } from "./inspection.ts";
+export {
+  type Edit,
+  editSchema,
+  editsSchema,
+  type InspectionFormat,
+  inspectionFormats,
+  inspectionOverhead,
+} from "./inspection.ts";
 
 import { modeSchema } from "./events.ts";
 import { modelIdSchema } from "./models.ts";
@@ -35,6 +42,10 @@ export const generationRequestSchema = z
     tools: z.boolean(),
     format: inspectionFormatSchema.optional(),
   })
+  .refine(
+    ({ format, mode }) => (format !== "code" && format !== "code-or-inspect") || mode === "code",
+    "Edit proposals require Code mode.",
+  )
   .refine(
     ({ messages }) =>
       messages.some((m) => m.role === "user") &&

@@ -5,7 +5,7 @@ import { decide } from "../src/decide.ts";
 test("only Code can request a write or an isolated process and all modes refuse network", () => {
   for (const mode of ["ask", "plan", "code"] as const) {
     expect(decide(mode, "read", false)).toBe("allow");
-    for (const permission of ["create", "execute"] as const) {
+    for (const permission of ["create", "edit", "execute"] as const) {
       expect(decide(mode, permission, false)).toBe(mode === "code" ? "approve" : "deny");
       expect(decide(mode, permission, true)).toBe("deny");
     }

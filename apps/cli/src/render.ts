@@ -16,13 +16,19 @@ Ctrl+D exits an empty prompt. Inputs and results are saved locally.
 Interactive tools use paths relative to the confirmed project root.
   /read <path>                 Read a text file up to 64 KiB in any mode
   /create <path> <text>        Create a new file in Code mode after review
+  /edit <path> "old" "new"     Replace one exact match using JSON strings
+  /patch <array>               Review up to 8 edits, e.g. [{"path":"a.ts","before":"x","after":"y"}]
+  /apply <request-id>          Review a saved Code proposal
+  /diff [turn-id]              Inspect the latest or selected edit
+  /undo [turn-id] [path]       Reverse a turn or a selected file after review
+  /resume [id]                 Review an interrupted edit or undo
   /run bun --version           Check the isolated Bun runtime in Code mode
   /run bun ./app.ts            Run a script using only the files listed
   /run bun test ./a.test.ts    Append dependency paths to include them
 
 Tools require an interactive terminal. Each write and process needs approval.
 Processes use local Docker with external networking disabled.
-The journal saves manual tool decisions without tool arguments or output.
+The private local journal stores approved file contents for recovery and undo.
 Context runs save filtered excerpts, inspections and model calls in the local journal.
 
   login                  Sign in through a browser
@@ -36,6 +42,7 @@ Model calls for the terminal and exec (disabled by default)
   --context              Share filtered project excerpts and relevant history with this provider
                          Up to 6 calls, 16 read-only tools, 120 seconds and $0.10 estimated
                          Use /context to inspect sources and /approve-plan <request-id> to retain a plan
+                         Code proposes edits. Only an interactive review can apply them.
   --provider managed     Use the signed-in account and Gateway (openai/gpt-5-mini)
   --model <id>           Pin the model. With no provider this enables managed calls
   --provider direct      Use --model openai/<id> and a personal OpenAI key

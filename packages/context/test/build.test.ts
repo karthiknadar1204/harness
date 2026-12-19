@@ -116,6 +116,27 @@ test("a managed plan requests structured sections without competing free-text in
   }
 });
 
+test("Code distinguishes delivered reads from search hits and only proposes changes", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  input.mode = "code";
+  write("src/price.ts", "const cents = 99;\nconst amount = cents / 100;");
+  await inspect({ tool: "search", path: "src/price.ts", query: "cents" });
+  await inspect({ tool: "read", path: "src/price.ts", start: 2, end: 2 });
+  for (const format of [undefined, "code-or-inspect", "code"] as const) {
+    const { messages, evidence, reads } = await buildContext({ ...input, format });
+    expect(evidence).toHaveLength(3);
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toMatchObject({ path: "src/price.ts", start: 2, end: 2 });
+    const system = messages[0]?.content;
+    expect(system).toContain("before");
+    expect(system).toContain("after");
+    expect(system).toContain("edits");
+    expect(system).toContain("approval");
+    if (format === "code") expect(system).not.toContain('"actions"');
+  }
+});
+
 test("plan includes prior evidence, relevant history, approved plan and exact action pairs", async () => {
   using data = fixture();
   const { input, write, inspect } = data;
@@ -167,8 +188,9 @@ test("reserves the output and counting margin while keeping only intact observat
   write("src/latest.ts", "export const answer = 42");
   await inspect({ tool: "read", path: "src/old.ts", start: 1, end: 1 });
   await inspect({ tool: "read", path: "src/latest.ts", start: 1, end: 1 });
-  const { messages, manifest, evidence } = await buildContext(input);
+  const { messages, manifest, evidence, reads } = await buildContext(input);
   expect(evidence.map((file) => file.path)).toEqual(["src/latest.ts"]);
+  expect(reads).toEqual(evidence);
   expect(messages.filter((m) => m.role === "assistant")).toHaveLength(1);
   expect(messages.at(-1)?.content).toContain("answer = 42");
   expect(JSON.stringify(messages)).not.toContain("src/old.ts");

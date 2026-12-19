@@ -1,4 +1,4 @@
-import { type InspectionFormat, inspectionFormats } from "@repo/contracts/generations";
+import { editsSchema, type InspectionFormat, inspectionFormats } from "@repo/contracts/generations";
 import {
   type Evidence,
   inspectionSchema,
@@ -31,7 +31,7 @@ const answerSchema = z.strictObject({
 
 const responseSchema = z.union([
   z.strictObject({ actions: z.array(inspectionSchema).min(1).max(4) }),
-  answerSchema,
+  answerSchema.extend({ edits: editsSchema.optional() }),
 ]);
 
 export function parseManagedResponse(text: string, mode: AgentMode, format: InspectionFormat) {
@@ -66,7 +66,11 @@ export function parseResponse(text: string, mode: AgentMode) {
 function validateResponse(value: unknown, mode: AgentMode) {
   const result = responseSchema.safeParse(value);
   if (!result.success) throw new Error("Invalid inspection request or answer.");
-  if (mode === "plan" && "answer" in result.data) requirePlan(result.data.answer);
+  if ("answer" in result.data) {
+    if ((mode === "code") !== (result.data.edits !== undefined))
+      throw new Error("Unexpected edit format.");
+    if (mode === "plan") requirePlan(result.data.answer);
+  }
   return result.data;
 }
 
@@ -77,9 +81,9 @@ export function verifiedAnswer(
 ) {
   const result = answerSchema.safeParse(response);
   if (!result.success) throw new Error("Invalid answer or citations.");
-  const citations = new Set<string>();
+  const citations = new Map<string, Evidence>();
   for (const { path, start, end } of result.data.references) {
-    const current = files.some(
+    const current = files.find(
       (file) =>
         file.path === path &&
         file.start <= start &&
@@ -87,7 +91,10 @@ export function verifiedAnswer(
         verifyEvidence(workspace, file),
     );
     if (!current) throw new Error("The cited range is missing or has changed.");
-    citations.add(`${path}:${start}-${end}`);
+    citations.set(`${path}:${start}-${end}`, { path, start, end, version: current.version });
   }
-  return [result.data.answer, "", "References", ...citations].join("\n");
+  return {
+    text: [result.data.answer, "", "References", ...citations.keys()].join("\n"),
+    files: [...citations.values()],
+  };
 }

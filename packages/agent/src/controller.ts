@@ -30,6 +30,7 @@ const modes = { ask: "Ask", plan: "Plan", code: "Code" } satisfies Record<AgentM
 const commands = {
   help: "/help           Show these commands",
   status: "/status         Show project, account, model and context limits",
+  diff: "/diff [turn-id]  Show the latest or selected edit and conflicts",
   context: "/context        Inspect the latest sources, steps and estimated token counts",
   "approve-plan": "/approve-plan <request-id>   Retain a reviewed plan in this conversation",
   usage: "/usage          Show recent calls and charges for this conversation",
@@ -42,10 +43,15 @@ const tools = [
   "Interactive tools · paths start at the project root",
   "/read <path>                 Read a text file up to 64 KiB",
   "/create <path> <text>        Create a file, up to 4 KiB, without overwriting",
+  '/edit <path> "old" "new"     Replace one exact match using JSON strings',
+  '/patch <array>               Review up to 8 edits, e.g. [{"path":"a.ts","before":"x","after":"y"}]',
+  "/apply <request-id>          Review a saved Code proposal",
+  "/undo [turn-id] [path]       Reverse a turn or a selected file",
+  "/resume [id]                 Review an interrupted edit or undo",
   "/run bun --version           Check the isolated runtime",
   "/run bun ./file.ts           Run a script on read-only copies",
   "/run bun test ./a.test.ts    List extra input files after the entry point",
-  "Create and run require Code mode and approval each time. Network disabled.",
+  "Writes and commands require Code mode and approval each time. Network disabled.",
 ];
 const success = { outcome: "success", exitCode: 0 } as const;
 const invalid = { outcome: "invalid", exitCode: 2 } as const;

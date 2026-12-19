@@ -4,11 +4,12 @@ import {
   truncateToWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import type { PendingTool } from "@repo/tools";
+import type { PendingEdit, PendingTool } from "@repo/tools";
 import { printable } from "../render.ts";
 import { accent, emphasis, muted, warning } from "./editor.ts";
 
 type Choice = Parameters<PendingTool["respond"]>[0];
+type Review = PendingTool["review"] | PendingEdit["review"];
 
 function quoted(value: string) {
   return printable(JSON.stringify(value)).replace(/ {2,}/g, (spaces) =>
@@ -16,12 +17,13 @@ function quoted(value: string) {
   );
 }
 
-function details(action: PendingTool["review"]) {
+function details(action: Review) {
   const common = [
     `Project    ${printable(action.root)}`,
     `Directory  ${printable(action.cwd)}`,
     "Network    disabled",
   ];
+  if (action.tool === "patch") return [...common, ...action.lines.map(printable)];
   if (action.tool === "create")
     return [
       ...common,
@@ -42,7 +44,7 @@ function details(action: PendingTool["review"]) {
   ];
 }
 
-export function approvalPanel(review: PendingTool["review"], choose: (choice: Choice) => void) {
+export function approvalPanel(review: Review, choose: (choice: Choice) => void) {
   const detailsRows = details(review);
   let start = 0;
   let advance = 0;

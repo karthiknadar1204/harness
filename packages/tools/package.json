@@ -21,6 +21,7 @@
     "@repo/policy": "workspace:*",
     "@repo/session": "workspace:*",
     "@repo/workspace": "workspace:*",
+    "diff": "^8.0.3",
     "zod": "4.6.7"
   }
 }

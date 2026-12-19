@@ -8,8 +8,13 @@ import type { Item } from "./budget.ts";
 const modes = {
   ask: "Ask mode. Explain the behavior and its cause in plain language.",
   plan: "Plan mode. Write four Markdown sections in answer, headed exactly ## Changes, ## Dependencies, ## Risks, ## Checks. Put each heading on its own line with concrete details below it.",
-  code: "Code mode. This step can only inspect the repository. Explain the intended changes without applying them.",
+  code: "Code mode. Propose exact edits for requested changes. Applying requires local approval. Never claim to have edited files or run checks.",
 };
+
+const codeAnswer = [
+  'When ready return {"answer":"summary","references":[{"path":"src/file","start":1,"end":3}],"edits":[{"path":"src/file","before":"old","after":"new"}]}.',
+  "Copy each unique nonempty before exactly from a read this turn, without path or line prefixes. Preserve whitespace. Use up to eight nonoverlapping edits against the originals. Use empty edits only if no change is needed or possible and explain why.",
+].join(" ");
 
 const examples = [
   { tool: "list", path: "." },
@@ -24,7 +29,7 @@ export function instructions(
   format: GenerationRequest["format"],
 ): Item {
   const plan = mode === "plan" && format !== undefined;
-  const final = format === "answer" || format === "plan";
+  const final = format === "answer" || format === "plan" || format === "code";
   const content = [
     plan
       ? "Plan mode. Provide concrete changes, dependencies, risks, checks and references. Use separate fields. The terminal adds the headings."
@@ -47,7 +52,9 @@ export function instructions(
         : "First, send ONE actions object for fresh evidence. Read up to four likely files from the listings together, prioritizing the relevant source files and matching tests. Omit unrelated files. Otherwise start with one exact search. Wait for results.",
     plan
       ? "When ready, fill all four plan fields with nonempty text and give references."
-      : 'Once supported by evidence, return {"answer":"...","references":[{"path":"relative/file","start":1,"end":3}]}.',
+      : mode === "code"
+        ? codeAnswer
+        : 'Once supported by evidence, return {"answer":"...","references":[{"path":"relative/file","start":1,"end":3}]}.',
     "Give 1–12 references only within observed read or search ranges from this request. No citations or line numbers in the prose. Never invent paths or ranges.",
   ].join("\n");
   return { source: "system", role: "system", content };

@@ -2,8 +2,8 @@ import type { CommandState } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
 import { filterSecrets } from "@repo/policy";
 import { readCommandState, recordDecision, type ToolDecision } from "@repo/session";
-import { createWorkspaceFile } from "@repo/workspace";
 import { runSandbox } from "@repo/workspace/sandbox";
+import { applyEdits, reviewTargets } from "./apply.ts";
 import { prepare, type ToolWorkspace } from "./prepare.ts";
 import { parseTool } from "./registry.ts";
 
@@ -19,12 +19,21 @@ type ToolRequest = {
 type Choice = "approve" | "deny" | "cancel";
 type Approved = Exclude<ReturnType<typeof prepare>, null | { kind: "read" }>;
 
-async function perform(action: Approved, signal: AbortSignal) {
+async function perform(action: Approved, request: ToolRequest) {
+  const { signal, state, workspace, id } = request;
   if (signal.aborted) return { kind: "cancelled" } as const;
   if (action.kind === "create") {
-    const { root, path, text } = action.review;
+    const { path } = action.review;
     try {
-      createWorkspaceFile(root, path, text, action.parent);
+      if (!workspace.identity) throw new Error("Workspace changed.");
+      const edit = {
+        id,
+        conversationId: state.conversationId,
+        workspace: workspace.identity,
+        undoOf: null,
+        files: [action.file],
+      };
+      applyEdits(request, edit, reviewTargets(request, edit, false), false);
       return { kind: "created", path } as const;
     } catch {
       return { kind: "error" } as const;
@@ -99,7 +108,7 @@ export function startTool(request: ToolRequest) {
     const result = record("approved", digest);
     if (result !== "approved")
       return { kind: result === "duplicate" ? "duplicate" : "changed" } as const;
-    return perform(approved, signal);
+    return perform(approved, request);
   }
   return { kind: "review", review, respond } as const;
 }

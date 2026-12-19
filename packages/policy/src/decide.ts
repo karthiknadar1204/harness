@@ -1,7 +1,7 @@
 import { modeSchema } from "@repo/contracts/events";
 import { z } from "zod";
 
-const permissionSchema = z.enum(["read", "create", "execute"]);
+const permissionSchema = z.enum(["read", "create", "edit", "execute"]);
 export type Permission = z.infer<typeof permissionSchema>;
 
 export function decide(mode: unknown, permission: unknown, network: boolean) {

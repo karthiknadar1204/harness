@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { type CommandEvents, type CommandState, commandInputSchema } from "@repo/contracts/events";
 import { maxPromptLength, type OperationKey, operationKeySchema } from "@repo/contracts/operations";
-import type { PendingTool, ToolResult } from "@repo/tools";
+import type { EditMessage, PendingEdit, PendingTool, ToolResult } from "@repo/tools";
 import { type Controller, ConversationChanged } from "../commands/registry.ts";
 import { toolName } from "../commands/tools.ts";
 import { generationError, modeLabel, renderResult } from "../render/command.ts";
@@ -38,7 +38,7 @@ export async function runTerminal(controller: Controller, initial: CommandState)
       modeLabel(mode),
       inference?.modelId ?? model?.id ?? "No model",
       inference?.kind ?? connection,
-      ...(inference?.withContext ? ["Read-only context"] : []),
+      ...(inference?.withContext ? [mode === "code" ? "Review edits" : "Read-only context"] : []),
     ].join("  ·  ");
     footer.setText(`${accent(info)}    ${muted("/help  ·  Ctrl+J newline  ·  ↑ history")}`);
     tui.requestRender();
@@ -113,14 +113,14 @@ export async function runTerminal(controller: Controller, initial: CommandState)
     }
   }
 
-  function displayTool(result: ToolResult) {
+  function displayTool(result: ToolResult | EditMessage) {
     if (closing) return;
-    if (result.kind === "changed") reload();
+    if (result.kind === "changed" || result.kind === "edit") reload();
     append(`\n${renderTool(result)}\n`);
     edit();
   }
 
-  async function reviewTool(action: PendingTool, signal: AbortSignal) {
+  async function reviewTool(action: PendingTool | PendingEdit, signal: AbortSignal) {
     const choice = Promise.withResolvers<Parameters<PendingTool["respond"]>[0]>();
     const panel = approvalPanel(action.review, choice.resolve);
     const cancelled = () => choice.resolve("cancel");
@@ -166,8 +166,10 @@ export async function runTerminal(controller: Controller, initial: CommandState)
       } else {
         const render = generationOutput();
         let response: Text | undefined;
+        let complete = false;
         for await (const event of controller.generate(input, key, state, signal)) {
           if (closing) continue;
+          if (event.type === "finish") complete = true;
           if (!response) {
             editor.addToHistory(safeText(input));
             append(promptLabel(input));
@@ -175,6 +177,17 @@ export async function runTerminal(controller: Controller, initial: CommandState)
           }
           response.setText(render(event));
           tui.requestRender();
+        }
+        if (
+          complete &&
+          !signal.aborted &&
+          !closing &&
+          state.mode === "code" &&
+          controller.inference()?.withContext
+        ) {
+          const proposal = controller.proposal(key, state, signal);
+          if (proposal?.kind === "review") return await reviewTool(proposal, signal);
+          if (proposal) return displayTool(proposal);
         }
       }
     } catch (error) {

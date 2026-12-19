@@ -9,6 +9,7 @@ import {
 } from "@repo/policy";
 import { inspectNewFile, readWorkspaceFile, workspaceIdentity } from "@repo/workspace";
 import { sandboxImage } from "@repo/workspace/sandbox";
+import { captureFile, change } from "./patch.ts";
 import { registry, type ToolCall } from "./registry.ts";
 
 export type ToolWorkspace = {
@@ -26,7 +27,7 @@ export function snapshot(workspace: ToolWorkspace, path: string) {
 }
 
 function inspect(workspace: ToolWorkspace, call: ToolCall) {
-  const { root, protectedRoots } = workspace;
+  const { root } = workspace;
   if (workspaceIdentity(root) !== workspace.identity) return null;
   if (call.tool === "read") {
     const { text, version } = snapshot(workspace, call.path);
@@ -37,10 +38,11 @@ function inspect(workspace: ToolWorkspace, call: ToolCall) {
   const base = { root, network: false } as const;
   if (call.tool === "create") {
     if (filterSecrets(call.text) !== call.text) return null;
-    const rules = checkFile(root, call.path, protectedRoots);
     const parent = inspectNewFile(root, call.path);
+    const file = change(captureFile(workspace, call.path), call.text);
+    if (file.before !== null) return null;
     const review = { ...base, ...call, cwd: root } satisfies ApprovalReview;
-    return { kind: "create", review, parent, versions: [rules, parent] } as const;
+    return { kind: "create", review, file, versions: [file.rules, file.git, parent] } as const;
   }
   if (!allowedCommand(call.command, call.args, call.files)) return null;
   const files = call.files.map((path) => snapshot(workspace, path));

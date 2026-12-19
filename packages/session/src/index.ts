@@ -15,6 +15,7 @@ export {
   contextHistory,
   finishContext,
   lastContext,
+  readProposal,
   recordContextStep,
 } from "./context.ts";
 export { type AccountScope, openAccountJournal, openJournal } from "./db.ts";

@@ -6,6 +6,8 @@ export const inspectionFormatSchema = z.enum([
   "answer",
   "plan-or-inspect",
   "plan",
+  "code-or-inspect",
+  "code",
 ]);
 export type InspectionFormat = z.infer<typeof inspectionFormatSchema>;
 const path = z.string();
@@ -20,6 +22,33 @@ const action = z.union([
 const inspect = z.strictObject({ actions: z.array(action).min(1).max(4) });
 const references = z.array(z.strictObject(range)).min(1).max(12);
 const answer = z.strictObject({ answer: z.string(), references });
+function editText(bytes: number) {
+  return z
+    .string()
+    .max(bytes)
+    .refine(
+      (value) => value.isWellFormed() && !value.includes("\0") && Buffer.byteLength(value) <= bytes,
+    );
+}
+export const editSchema = z
+  .strictObject({
+    path: editText(1024).min(1),
+    before: editText(4096).min(1),
+    after: editText(4096),
+  })
+  .refine(({ before, after }) => before !== after);
+export type Edit = z.infer<typeof editSchema>;
+export const editsSchema = z
+  .array(editSchema)
+  .max(8)
+  .refine(
+    (edits) =>
+      edits.reduce(
+        (size, change) => size + Buffer.byteLength(change.before) + Buffer.byteLength(change.after),
+        0,
+      ) <= 16384,
+  );
+const code = answer.extend({ edits: editsSchema });
 const section = z.string().min(1);
 const plan = z.strictObject({
   changes: section,
@@ -34,6 +63,8 @@ export const inspectionFormats = {
   answer: z.strictObject({ result: answer }),
   "plan-or-inspect": z.strictObject({ result: z.union([plan, inspect]) }),
   plan: z.strictObject({ result: plan }),
+  "code-or-inspect": z.strictObject({ result: z.union([code, inspect]) }),
+  code: z.strictObject({ result: code }),
 };
 export function inspectionOverhead(format: InspectionFormat) {
   return Buffer.byteLength(JSON.stringify(z.toJSONSchema(inspectionFormats[format]))) + 256;

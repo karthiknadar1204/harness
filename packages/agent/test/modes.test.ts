@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { operationKeySchema } from "@repo/contracts/operations";
 import { type Inspection, inspectWorkspace } from "@repo/tools";
 import { workspaceIdentity } from "@repo/workspace";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "../src/modes/ask.ts";
+import { verifyProposal } from "../src/modes/code.ts";
 
 const reference = { path: "src/total.ts", start: 2, end: 3 };
 const answer = "The total includes the fixed shipping charge.";
@@ -81,6 +83,63 @@ test("a plan requires each section and cannot bypass evidence verification", () 
     expect(() => parseResponse(JSON.stringify({ ...response, answer: invalid }), "plan")).toThrow();
 });
 
+test("only Code accepts exact replacements, separately from requests for more evidence", () => {
+  const edit = { path: reference.path, before: "cents + shipping", after: "cents" };
+  const proposal = { ...reply, edits: [edit] };
+  const frame = (result: unknown) => JSON.stringify({ result });
+  const read = { actions: [{ tool: "read" as const, ...reference }] };
+  expect(parseManagedResponse(frame(read), "code", "code-or-inspect")).toEqual(read);
+  expect(() => parseManagedResponse(frame(read), "code", "code")).toThrow();
+  for (const mode of ["ask", "plan"] as const) {
+    const candidate = { ...proposal, answer: mode === "ask" ? answer : plan };
+    expect(() => parseResponse(JSON.stringify(candidate), mode)).toThrow();
+    expect(() => parseManagedResponse(frame(candidate), mode, "code")).toThrow();
+  }
+  for (const candidate of [proposal, { ...reply, edits: [] }]) {
+    expect(parseResponse(JSON.stringify(candidate), "code")).toEqual(candidate);
+    for (const format of ["code", "code-or-inspect"] as const) {
+      expect(parseManagedResponse(frame(candidate), "code", format)).toEqual(candidate);
+      expect(() => parseManagedResponse(frame(reply), "code", format)).toThrow();
+    }
+  }
+  for (const invalid of [
+    reply,
+    { ...proposal, ...read },
+    { ...proposal, edits: [{ ...edit, before: "" }] },
+  ])
+    expect(() => parseResponse(JSON.stringify(invalid), "code")).toThrow();
+});
+
+test("a proposal needs a current read of every target and leaves the checkout untouched", async () => {
+  using f = fixture();
+  const original = readFileSync(f.path, "utf8");
+  const request = operationKeySchema.parse("code-1");
+  const { files: reads } = await f.read();
+  const { files: matches } = await f.search();
+  const description = verifiedAnswer(
+    f.workspace,
+    {
+      answer,
+      references: [{ ...reference, start: 3 }],
+    },
+    matches,
+  );
+  const edit = { path: reference.path, before: "cents + shipping", after: "cents" };
+  const edits = [edit];
+  const apply = () => verifyProposal(f.workspace, request, edits, reads, description);
+  expect(() => verifyProposal(f.workspace, request, edits, [], description)).toThrow();
+  expect(() =>
+    verifyProposal(f.workspace, request, [{ ...edit, before: "499" }], reads, description),
+  ).toThrow();
+  const proposal = apply();
+  expect(proposal.text).toContain("/apply code-1");
+  expect(proposal.files).toEqual(reads);
+  expect(proposal.edits).toEqual(edits);
+  expect(readFileSync(f.path, "utf8")).toBe(original);
+  writeFileSync(f.path, original.replace("499", "500"));
+  expect(apply).toThrow();
+});
+
 test("managed plans require all four sections and use only verified references", async () => {
   using f = fixture();
   const { files } = await f.read();
@@ -99,7 +158,7 @@ test("managed plans require all four sections and use only verified references",
     const response = parseManagedResponse(frame(proposal), "plan", format);
     if (!("answer" in response)) throw new Error("Missing plan.");
     expect(response.answer).toBe(plan);
-    expect(verifiedAnswer(f.workspace, response, files)).toContain("src/total.ts:2-3");
+    expect(verifiedAnswer(f.workspace, response, files).text).toContain("src/total.ts:2-3");
     expect(() => verifiedAnswer(f.workspace, response, [])).toThrow();
     for (const invalid of [
       reply,
@@ -148,7 +207,7 @@ test("the footer uses inspected ranges and rechecks versions before display", as
   const { files } = await f.read();
   const parsed = parseResponse(JSON.stringify(reply), "ask");
   if ("actions" in parsed) throw new Error("Expected an answer.");
-  expect(verifiedAnswer(f.workspace, parsed, files)).toBe(
+  expect(verifiedAnswer(f.workspace, parsed, files).text).toBe(
     `${answer}\n\nReferences\nsrc/total.ts:2-3`,
   );
   for (const invalid of [{ start: 1 }, { end: 4 }, { path: "src/missing.ts" }]) {
@@ -165,7 +224,7 @@ test("search hits cannot authorize citations to the gap between matching lines",
   expect(() => verifiedAnswer(f.workspace, reply, files)).toThrow();
   const match = { ...reference, start: 3 };
   const valid = { answer, references: [match, match] };
-  expect(verifiedAnswer(f.workspace, valid, files)).toBe(
+  expect(verifiedAnswer(f.workspace, valid, files).text).toBe(
     `${answer}\n\nReferences\nsrc/total.ts:3-3`,
   );
   writeFileSync(join(f.workspace.root, ".gitignore"), "src/\n");

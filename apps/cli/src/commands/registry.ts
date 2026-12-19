@@ -13,11 +13,20 @@ import {
 import type { CommandEvents, CommandState } from "@repo/contracts/events";
 import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import { cacheDirectory } from "@repo/models/catalogue";
-import { commitCommand, openJournal, readCommandState, recentInputs } from "@repo/session";
+import {
+  commitCommand,
+  openJournal,
+  readCommandState,
+  readEdit,
+  readProposal,
+  recentInputs,
+} from "@repo/session";
+import { startEdit } from "@repo/tools";
 import { registerWorkspace, type Workspace } from "@repo/workspace";
 import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
 import { contextCommand } from "../terminal/references.ts";
+import { diffCommand } from "./edits.ts";
 import { type ProviderChoice, resolveProvider } from "./provider.ts";
 import { localTools, toolName } from "./tools.ts";
 import { usageReport } from "./usage.ts";
@@ -81,7 +90,7 @@ export async function openController({
       ? commitCommand(db, {
           key,
           input,
-          unattended,
+          unattended: unattended === "edit" ? "unknown" : unattended,
           events: failedCommand(key, "Local tools require an interactive terminal."),
         })
       : commitCommand(db, {
@@ -98,6 +107,16 @@ export async function openController({
                 "Conversation changed in another terminal. Review before submitting again.",
               );
             }
+            if (input.trim() === "/new" && readEdit(db, state.conversationId, null, "pending"))
+              return {
+                state,
+                events: failedCommand(
+                  key,
+                  "Unfinished edit. Use /resume or /resume --keep before starting a new conversation.",
+                ),
+              };
+            if (/^\/diff(?:\s|$)/.test(input.trim()))
+              return { state, events: diffCommand(db, tools, state, input, key) };
             if (input.trim() === "/context" || /^\/approve-plan(?:\s|$)/.test(input.trim()))
               return { state, events: contextCommand(db, tools, state, input, key) };
             if (choice?.modelId && /^\/model(?:\s|$)/.test(input.trim()))
@@ -168,6 +187,10 @@ export async function openController({
       return runContext({ ...options, modelId, selection, cwd: workspace.cwd, workspace: tools });
     },
     tool,
+    proposal(key: OperationKey, state: CommandState, signal: AbortSignal) {
+      if (!readProposal(db, state.conversationId, key)) return null;
+      return startEdit({ db, workspace: tools, state, signal }, { kind: "proposal", key });
+    },
     interrupt,
     readState: () => readCommandState(db),
     status: (state: CommandState) => commandStatus(context, state, Date.now()),

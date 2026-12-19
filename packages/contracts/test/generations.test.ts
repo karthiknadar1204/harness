@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+  editSchema,
+  editsSchema,
   generationEventSchema,
   generationRequestSchema,
   inspectionFormats,
@@ -18,6 +20,13 @@ test("model requests bound total encoded input, accepted roles and the output al
     tools: false,
   };
   expect(generationRequestSchema.parse(request)).toMatchObject(request);
+  for (const format of ["code", "code-or-inspect"]) {
+    expect(generationRequestSchema.safeParse({ ...request, mode: "code", format }).success).toBe(
+      true,
+    );
+    for (const mode of ["ask", "plan"])
+      expect(generationRequestSchema.safeParse({ ...request, mode, format }).success).toBe(false);
+  }
   for (const extra of [
     { maxOutputTokens: 4097 },
     { modelId: "wrong" },
@@ -27,6 +36,29 @@ test("model requests bound total encoded input, accepted roles and the output al
   ]) {
     expect(generationRequestSchema.safeParse({ ...request, ...extra }).success).toBe(false);
   }
+});
+
+test("exact replacements enforce UTF-8 byte limits and reject ambiguous proposal shapes", () => {
+  const edit = { path: "src/price.ts", before: "value * 2", after: "value * 3" };
+  expect(editSchema.parse({ ...edit, after: "" }).after).toBe("");
+  for (const change of [
+    { path: "" },
+    { path: "é".repeat(513) },
+    { before: "" },
+    { before: "x".repeat(4097) },
+    { after: "🙂".repeat(1025) },
+    { after: "binary\0data" },
+    { after: "\ud800" },
+    { after: edit.before },
+    { replaceAll: true },
+  ])
+    expect(editSchema.safeParse({ ...edit, ...change }).success).toBe(false);
+  expect(editsSchema.safeParse(Array(9).fill(edit)).success).toBe(false);
+  const large = { ...edit, before: "a".repeat(4096), after: "b".repeat(4096) };
+  expect(editsSchema.safeParse([large, large]).success).toBe(true);
+  expect(editsSchema.safeParse([large, large, edit]).success).toBe(false);
+  expect(inspectionOverhead("code-or-inspect")).toBeGreaterThan(inspectionOverhead("inspect"));
+  expect(inspectionOverhead("code")).toBeGreaterThan(inspectionOverhead("answer"));
 });
 test("stream receipts distinguish zero, missing costs, invalid token counts and partial tools", () => {
   const usage = {

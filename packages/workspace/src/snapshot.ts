@@ -54,6 +54,11 @@ function fileStatus(root: string, path: string) {
 
 export function workspaceSnapshot(root: string, path: string, maxBytes: number) {
   const entry = readEntry(root, path, maxBytes);
+  if (
+    entry &&
+    ((entry.stat.mode & 0o7000n) !== 0n || entry.stat.uid !== BigInt(process.getuid?.() ?? -1))
+  )
+    throw new Error("Unsupported file permissions or ownership.");
   const gitState = fileStatus(root, path);
   if (readEntry(root, path, maxBytes)?.version !== entry?.version)
     throw new Error("File changed while capturing the checkpoint.");

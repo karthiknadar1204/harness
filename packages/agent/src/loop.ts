@@ -20,6 +20,7 @@ import {
 import { type Evidence, inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
+import { verifyProposal } from "./modes/code.ts";
 import { inspectionOutcome, repeatedActions } from "./repeated-actions.ts";
 import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
 
@@ -93,6 +94,7 @@ function responseFormat(
 ): InspectionFormat {
   if (!hasEvidence) return "inspect";
   if (mode === "plan") return final ? "plan" : "plan-or-inspect";
+  if (mode === "code") return final ? "code" : "code-or-inspect";
   return final ? "answer" : "decide";
 }
 
@@ -118,6 +120,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
   });
   const actions: ContextInput["actions"] = [];
   const delivered = new Set<Evidence>();
+  const deliveredReads = new Set<Evidence>();
   let correction: string | undefined;
   let corrections = 0;
   let answerOnly = false;
@@ -146,7 +149,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
           )
         : null;
     const overhead = format ? inspectionOverhead(format) : 0;
-    const { messages, manifest, evidence } = await buildContext({
+    const { messages, manifest, evidence, reads } = await buildContext({
       workspace,
       cwd,
       mode,
@@ -163,6 +166,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
     if (format) manifest.push({ source: "response schema", tokens: overhead });
     correction = undefined;
     for (const file of evidence) delivered.add(file);
+    for (const file of reads) deliveredReads.add(file);
     const files = [...delivered];
     if (!files.every((file) => verifyEvidence(workspace, file)))
       return stop(key, "stale", "evidence changed");
@@ -226,22 +230,19 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
         continue;
       }
       if ("answer" in decision) {
+        const edits = decision.edits ?? [];
         try {
-          const text = verifiedAnswer(workspace, decision, files);
-          const cited = decision.references.map((ref) => {
-            const file = files.find(
-              (f) =>
-                f.path === ref.path &&
-                f.start <= ref.start &&
-                f.end >= ref.end &&
-                verifyEvidence(workspace, f),
-            );
-            if (!file) throw new Error("Evidence changed.");
-            return { ...ref, version: file.version };
-          });
+          const answer = verifiedAnswer(
+            workspace,
+            { answer: decision.answer, references: decision.references },
+            files,
+          );
+          const { text, ...receipt } = edits.length
+            ? verifyProposal(workspace, key, edits, [...deliveredReads], answer)
+            : answer;
           return {
             reason: "complete",
-            files: cited,
+            ...receipt,
             events: [
               { type: "start", seq: 1, callId: key },
               { type: "text", seq: 2, callId: key, text },
@@ -249,10 +250,15 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
             ],
           };
         } catch {
-          if (++corrections > 1 || !files.every((file) => verifyEvidence(workspace, file)))
-            return stop(key, "stale", "unverified citation");
-          correction =
-            "The previous citation was outside observed ranges. Use read actions for missing ranges before submitting an answer.";
+          if (!files.every((file) => verifyEvidence(workspace, file)))
+            return stop(key, "stale", "evidence changed");
+          if (++corrections > 1)
+            return edits.length
+              ? stop(key, "invalid_response", "unverified edit")
+              : stop(key, "stale", "unverified citation");
+          correction = edits.length
+            ? "Check references and each before against the original read ranges. Use exact unique nonoverlapping text without path or line prefixes. Read missing ranges first."
+            : "The previous citation was outside observed ranges. Use read actions for missing ranges before submitting an answer.";
           continue;
         }
       }

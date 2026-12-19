@@ -118,7 +118,7 @@ export async function buildContext(input: ContextInput) {
   if (workspace.identity !== workspaceIdentity(workspace.root))
     throw new Error("Workspace changed.");
   const latest = actions.at(-1);
-  const evidence = latest ? [...latest.result.files] : [];
+  const delivered = latest ? [latest] : [];
   const observations = latest ? observation(latest, actions.length) : [];
   if (!reserve(...observations)) throw new RangeError("Latest result exceeds the context budget.");
   const guidance: Item[] = [];
@@ -139,7 +139,7 @@ export async function buildContext(input: ContextInput) {
     const pair = observation(entry, index + 1);
     if (reserve(...pair)) {
       observations.unshift(...pair);
-      evidence.push(...entry.result.files);
+      delivered.push(entry);
     }
   }
   const list = await inspectWorkspace(workspace, { tool: "list", path: "." }, signal);
@@ -178,5 +178,9 @@ export async function buildContext(input: ContextInput) {
   signal.throwIfAborted();
   if (workspace.identity !== workspaceIdentity(workspace.root))
     throw new Error("Workspace changed.");
-  return { ...assemble([system, ...guidance, ...prior, user, ...observations]), evidence };
+  const evidence = delivered.flatMap(({ result }) => result.files);
+  const reads = delivered.flatMap(({ action, result }) =>
+    action.tool === "read" ? result.files : [],
+  );
+  return { ...assemble([system, ...guidance, ...prior, user, ...observations]), evidence, reads };
 }

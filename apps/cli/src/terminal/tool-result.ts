@@ -1,4 +1,4 @@
-import type { ToolResult } from "@repo/tools";
+import type { EditMessage, ToolResult } from "@repo/tools";
 import { sandboxImage } from "@repo/workspace/sandbox";
 import { printable } from "../render.ts";
 import { accent, muted, warning } from "./editor.ts";
@@ -12,8 +12,10 @@ function preview(text: string) {
   return text.length > 8192 || lines.length > 80 ? `${visible}\n… Preview truncated.` : visible;
 }
 
-export function renderTool(result: ToolResult) {
+export function renderTool(result: ToolResult | EditMessage) {
   switch (result.kind) {
+    case "edit":
+      return printable(result.message);
     case "read":
       return `${accent("Untrusted file content")}\n${preview(result.text)}`;
     case "completed": {

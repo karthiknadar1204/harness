@@ -1,5 +1,6 @@
 import type { CommandState } from "@repo/contracts/events";
-import { startTool, type ToolWorkspace } from "@repo/tools";
+import { startEdit, startTool, type ToolWorkspace } from "@repo/tools";
+import { parseEdit } from "./edits.ts";
 
 export function toolName(input: string) {
   const name = input.trimStart().split(/\s+/, 1)[0];
@@ -10,6 +11,12 @@ export function toolName(input: string) {
       return "create";
     case "/run":
       return "run";
+    case "/edit":
+    case "/patch":
+    case "/apply":
+    case "/undo":
+    case "/resume":
+      return "edit";
     default:
       return null;
   }
@@ -37,8 +44,14 @@ function parseAction(input: string) {
 }
 
 export function localTools(db: Parameters<typeof startTool>[0]["db"], workspace: ToolWorkspace) {
-  return (input: string, state: CommandState, signal: AbortSignal) =>
-    startTool({
+  return (input: string, state: CommandState, signal: AbortSignal) => {
+    if (toolName(input) === "edit") {
+      const request = parseEdit(input);
+      if (!request)
+        return { kind: "edit", message: "Denied. Check the edit syntax with /help." } as const;
+      return startEdit({ db, workspace, state, signal }, request);
+    }
+    return startTool({
       id: crypto.randomUUID(),
       workspace,
       db,
@@ -47,4 +60,5 @@ export function localTools(db: Parameters<typeof startTool>[0]["db"], workspace:
       interactive: true,
       signal,
     });
+  };
 }

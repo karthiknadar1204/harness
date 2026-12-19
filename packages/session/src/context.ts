@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { generationEventSchema } from "@repo/contracts/generations";
+import { editsSchema, generationEventSchema } from "@repo/contracts/generations";
 import { fingerprint, retryWindowMs } from "@repo/contracts/operations";
 import { z } from "zod";
 import { activeCommandState } from "./commands.ts";
@@ -18,6 +18,7 @@ const resultSchema = z.strictObject({
   reason: z.string(),
   events: z.array(generationEventSchema),
   files: z.array(evidence),
+  edits: editsSchema.optional(),
 });
 export type ContextResult = z.infer<typeof resultSchema>;
 const stepSchema = z.strictObject({
@@ -154,6 +155,24 @@ export function contextHistory(db: Database, scope: Scope) {
       };
     })
     .reverse();
+}
+
+export function readProposal(db: Database, conversationId: string, requestKey: string) {
+  requireScope(db, "project");
+  const row = db
+    .query<Saved & { operation_id: string }, [string, string]>(
+      `SELECT operation_id,result,result_digest FROM context_runs
+     WHERE conversation_id=? AND request_key=? AND mode='code'`,
+    )
+    .get(conversationId, requestKey);
+  if (!row) return null;
+  const result = parseResult(row);
+  if (result?.reason !== "complete" || !result.edits?.length) return null;
+  const end = result.events.at(-1);
+  if (end?.type !== "finish" || end.callId !== requestKey) return null;
+  const paths = new Set(result.edits.map((entry) => entry.path));
+  const files = result.files.filter((file) => paths.has(file.path));
+  return { id: row.operation_id, edits: result.edits, files };
 }
 
 export function lastContext(db: Database, conversationId: string) {

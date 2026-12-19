@@ -68,7 +68,14 @@ export function renderStatus(status: CommandStatus, inference: Inference) {
       `${catalogue.count} models · ${catalogue.source} · age ${ageLabel(catalogue.ageMs)}`,
     ],
     ["Inference", inference?.kind ?? "Unavailable"],
-    ["Project reads", inference?.withContext ? "Enabled (read-only)" : "Disabled"],
+    [
+      "Project reads",
+      inference?.withContext
+        ? status.mode === "code"
+          ? "Enabled (review edits)"
+          : "Enabled (read-only)"
+        : "Disabled",
+    ],
   ];
   return fields.map(([key, value]) => `${key.padEnd(14)}${printable(value)}`).join("\n");
 }

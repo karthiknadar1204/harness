@@ -11,6 +11,7 @@ type Action =
   | { expect: string }
   | { columns: number }
   | { signal: "SIGTERM" | "SIGHUP" }
+  | { write: { path: string; text: string } }
   | { exec: string };
 export const exit = [{ send: "/exit\r" }, { expect: "Goodbye." }];
 
