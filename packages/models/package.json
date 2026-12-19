@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./catalogue": "./src/catalogue/index.ts"
+    "./catalogue": "./src/catalogue/index.ts",
+    "./provider": "./src/provider.ts"
   },
   "scripts": {
     "lint": "biome check .",
