@@ -146,7 +146,8 @@ export function cancelOperation(db: Database, id: string) {
   return immediate(db, () => {
     const changed = db.run(
       `
-      UPDATE operations SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'claimed'
+      UPDATE operations SET status = 'cancelled', updated_at = ?
+      WHERE id = ? AND status = 'claimed' AND kind <> 'model-preference'
     `,
       [Date.now(), id],
     );

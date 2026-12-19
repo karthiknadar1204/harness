@@ -89,6 +89,31 @@ test("a revoked token cannot read or replay a preference, and a new login can do
   expect(await current(session.headers)).toEqual({ preference: { modelId: mini, revision: 1 } });
 });
 
+test("an expired bearer cannot read, replay or change the account preference", async () => {
+  const owner = await signIn("preference-expired-session");
+  const headers = new Headers({ authorization: `Bearer ${owner.token}` });
+  const key = crypto.randomUUID();
+  const receipt = await save(headers, key, mini);
+  const expired = await db.$client.query(
+    "UPDATE session SET expires_at = clock_timestamp() - interval '1 day' WHERE id = $1",
+    [owner.session.id],
+  );
+  expect(expired.rowCount).toBe(1);
+  const read = await fetch(url, { headers });
+  expect(read.status).toBe(401);
+  expect(read.headers.get("cache-control")).toBe("private, no-store");
+  expect((await post(headers, key, { modelId: mini })).status).toBe(401);
+  expect((await post(headers, crypto.randomUUID(), { modelId: sonnet })).status).toBe(401);
+
+  const session = await login(owner.user.id);
+  expect(await current(session.headers)).toEqual({ preference: { modelId: mini, revision: 1 } });
+  const operations = await db.$client.query(
+    "SELECT id FROM operations WHERE user_id = $1 AND kind = 'model-preference'",
+    [owner.user.id],
+  );
+  expect(operations.rows).toEqual([{ id: receipt.id }]);
+});
+
 test("account identity comes from the session and scopes both preferences and keys", async () => {
   const owner = await signIn("preference-first");
   const other = await signIn("preference-second");

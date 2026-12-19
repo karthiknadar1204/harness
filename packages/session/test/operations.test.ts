@@ -14,6 +14,7 @@ import { bundledCatalogue } from "@repo/models/catalogue";
 import {
   acknowledgePreference,
   cancelOperation,
+  discardRejectedPreference,
   finishAttempt,
   getReceipt,
   heartbeatAttempt,
@@ -322,10 +323,8 @@ test("preference confirmation validates the server receipt and rolls back failed
   expect(() => acknowledgePreference(db, { ...input, id: next.receipt.id })).toThrow(
     "different preference",
   );
-  expect(cancelOperation(db, next.receipt.id)).toBe(true);
-  expect(() => acknowledgePreference(db, { ...input, id: next.receipt.id })).toThrow(
-    "no longer pending",
-  );
+  expect(cancelOperation(db, next.receipt.id)).toBe(false);
+  expect(getReceipt(db, next.receipt.id)?.status).toBe("claimed");
   expect(listEvents(db, id, 0)).toHaveLength(2);
 });
 
@@ -426,3 +425,22 @@ test("independent processes cannot append two live turns to the same conversatio
   expect((await Promise.all(requests)).sort()).toEqual(["busy", "created"]);
   expect(db.query("SELECT count(*) AS n FROM turns").get()).toEqual({ n: 2 });
 }, 12_000);
+
+test("a definitive rejection frees only that pending claim for the winning input", async () => {
+  const scope = accountScope;
+  using db = await openAccountJournal({ stateDir: fixture().stateDir, scope });
+  const local = reservePreference(db, preference);
+  if (local.kind !== "created") throw new Error(local.kind);
+  const id = local.receipt.id;
+  expect(() =>
+    discardRejectedPreference(db, { scope: { ...scope, profile: "other" }, id }),
+  ).toThrow("changed");
+  expect(discardRejectedPreference(db, { scope, id })).toBe(true);
+  const replacement = reservePreference(db, { ...preference, modelId: "vendor/winner" });
+  if (replacement.kind !== "created") throw new Error(replacement.kind);
+  expect(discardRejectedPreference(db, { scope, id })).toBe(false);
+  const saved = { scope, id: replacement.receipt.id, receipt: confirmation };
+  acknowledgePreference(db, saved);
+  expect(discardRejectedPreference(db, saved)).toBe(false);
+  expect(listEvents(db, saved.id, 0)).toHaveLength(2);
+});

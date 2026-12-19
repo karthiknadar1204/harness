@@ -3,6 +3,7 @@ export { listEvents } from "./events.ts";
 export { listModelChanges, readTurnModel, type TurnModels } from "./model-events.ts";
 export {
   acknowledgePreference,
+  discardRejectedPreference,
   getReceipt,
   readPending,
   reservePreference,

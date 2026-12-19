@@ -222,6 +222,24 @@ export function reservePreference(db: Database, input: { key: OperationKey; mode
   });
 }
 
+export function discardRejectedPreference(
+  db: Database,
+  { scope, id }: { scope: AccountScope; id: string },
+) {
+  return immediate(db, () => {
+    verifyScope(db, scope);
+    const pending = db
+      .query(
+        "SELECT 1 FROM operations WHERE id=? AND kind='model-preference' AND status='claimed' AND attempt=0",
+      )
+      .get(id);
+    if (!pending) return false;
+    db.run("DELETE FROM events WHERE operation_id=? AND status='claimed'", [id]);
+    db.run("DELETE FROM operations WHERE id=?", [id]);
+    return true;
+  });
+}
+
 export function acknowledgePreference(
   db: Database,
   input: { scope: AccountScope; id: string; receipt: OperationReceipt },
