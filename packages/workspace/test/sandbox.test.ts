@@ -111,7 +111,7 @@ live(
       rmSync(root, { recursive: true, force: true });
     }
   },
-  15000,
+  45_000,
 );
 
 live(

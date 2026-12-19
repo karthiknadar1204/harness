@@ -80,14 +80,14 @@ async function isolated(
   request: SandboxRequest,
 ): Promise<ProcessResult> {
   const name = `harness-sandbox-${randomUUID()}`;
-  const admin = { timeoutMs: 5000, maxOutputBytes: 4096, signal: new AbortController().signal };
+  const setup = { timeoutMs: 30_000, maxOutputBytes: 4096, signal: new AbortController().signal };
   const limits = {
     timeoutMs: request.timeoutMs,
     maxOutputBytes: request.maxOutputBytes,
     signal: request.signal,
   };
   async function start() {
-    const created = await docker(client, sandboxArguments(name, directory, request), admin);
+    const created = await docker(client, sandboxArguments(name, directory, request), setup);
     if (limits.signal.aborted) return stopped("cancelled");
     if (created.exitCode !== 0 || !/^[a-f0-9]{64}\n?$/.test(created.stdout))
       return stopped("unavailable");
@@ -98,7 +98,7 @@ async function isolated(
     return result.exitCode === 125 || failed.test(result.stderr) ? stopped("unavailable") : result;
   }
   const result = await start().catch(() => stopped("unavailable"));
-  const cleanup = await docker(client, ["rm", "--force", name], admin);
+  const cleanup = await docker(client, ["rm", "--force", name], { ...setup, timeoutMs: 5000 });
   return cleanup.exitCode === 0 ? result : stopped("unavailable");
 }
 
