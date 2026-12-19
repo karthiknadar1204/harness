@@ -18,13 +18,14 @@ import {
   recordContextStep,
 } from "@repo/session";
 import { type Evidence, inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
-import { limits, reserveCost, totalUsage } from "./limits.ts";
+import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
 import { inspectionOutcome, repeatedActions } from "./repeated-actions.ts";
 import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
 
 type Options = RunOptions & {
+  budget: InferenceBudget;
   workspace: ToolWorkspace;
   cwd: string;
   modelId: ModelId;
@@ -69,7 +70,10 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
     else yield { type: "error", callId: key, seq: 1, code: "stale" };
     return;
   }
-  const timeout = AbortSignal.timeout(limits.timeoutMs);
+  const started = performance.now();
+  const timeout = AbortSignal.timeout(
+    Math.max(0, Math.floor(limits.timeoutMs - input.budget.elapsedMs)),
+  );
   const signal = AbortSignal.any([timeout, input.signal]);
   let result = stop(key, "cancelled", "interrupted");
   try {
@@ -82,6 +86,7 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
     });
     if (timeout.aborted && result.reason === "cancelled") result = stop(key, "limit", "time limit");
   } finally {
+    input.budget.elapsedMs += performance.now() - started;
     finishContext(db, claim.turn, result);
   }
   yield* result.events.slice(1);
@@ -124,7 +129,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
   let correction: string | undefined;
   let corrections = 0;
   let answerOnly = false;
-  let inspections = 0;
+  const { budget } = input;
   const calls: Usage[] = [];
   const repeated = repeatedActions();
   const contextWindow = Math.min(limits.window, selection?.model.contextWindow ?? limits.window);
@@ -132,9 +137,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
     limits.outputTokens,
     selection?.budget?.reservedOutputTokens ?? limits.outputTokens,
   );
-  let spent = 0;
-  let bytes = 0;
-  for (let position = 1; position <= limits.steps; position++) {
+  for (let position = 1; budget.steps < limits.steps; position++) {
     signal.throwIfAborted();
     const history = previous.filter((entry) =>
       entry.files.every((file) => verifyEvidence(workspace, file)),
@@ -145,7 +148,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
         ? responseFormat(
             mode,
             actions.some((entry) => entry.result.files.length > 0),
-            answerOnly || position === limits.steps,
+            answerOnly || budget.steps + 1 === limits.steps,
           )
         : null;
     const overhead = format ? inspectionOverhead(format) : 0;
@@ -175,7 +178,8 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
       manifest.reduce((sum, item) => sum + item.tokens, 0),
       outputTokens,
     );
-    if (!(spent + cost <= limits.usd)) return stop(key, "limit", "cost limit");
+    if (!(budget.spent + cost <= limits.usd)) return stop(key, "limit", "cost limit");
+    budget.steps++;
     const callId = operationKeySchema.parse(`context-${fingerprint({ key, position })}`);
     const request = generationRequestSchema.parse({
       callId,
@@ -208,14 +212,14 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
       for await (const event of stream) {
         if (event.type === "error") return stop(key, event.code, event.code);
         if (event.type === "text") {
-          bytes += Buffer.byteLength(event.text);
-          if (bytes <= limits.outputBytes) raw += event.text;
+          budget.bytes += Buffer.byteLength(event.text);
+          if (budget.bytes <= limits.outputBytes) raw += event.text;
         }
         if (event.type === "finish") {
-          if (event.reason !== "stop" || bytes > limits.outputBytes)
+          if (event.reason !== "stop" || budget.bytes > limits.outputBytes)
             return stop(key, "limit", "output limit");
           calls.push(event.usage);
-          spent += event.usage.costUsd === null ? cost : Number(event.usage.costUsd);
+          budget.spent += event.usage.costUsd === null ? cost : Number(event.usage.costUsd);
         }
       }
       signal.throwIfAborted();
@@ -266,7 +270,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
       const before = actions.length;
       for (const action of decision.actions) {
         signal.throwIfAborted();
-        if (++inspections > limits.actions) return stop(key, "limit", "tool limit");
+        if (++budget.actions > limits.actions) return stop(key, "limit", "tool limit");
         const result = await inspectWorkspace(workspace, action, signal).catch(() => null);
         signal.throwIfAborted();
         if (!result) return stop(key, "denied", "inspection denied");

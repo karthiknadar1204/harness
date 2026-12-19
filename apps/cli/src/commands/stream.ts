@@ -1,3 +1,4 @@
+import { inferenceBudget } from "@repo/agent";
 import { generationEventSchema } from "@repo/contracts/generations";
 import type { ExecCommand } from "../args.ts";
 import { generationError } from "../render/command.ts";
@@ -19,6 +20,7 @@ export async function streamOutput(controller: Controller, command: ExecCommand,
     command.requestId,
     controller.readState(),
     abort.signal,
+    inferenceBudget(),
   );
   let exitCode = 1;
   let wrote = false;

@@ -5,19 +5,22 @@ import {
   Text,
   TuiMainScreen,
 } from "@earendil-works/pi-tui";
+import { type InferenceBudget, inferenceBudget } from "@repo/agent";
 import { type CommandEvents, type CommandState, commandInputSchema } from "@repo/contracts/events";
 import { maxPromptLength, type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import type { EditMessage, PendingEdit, PendingTool, ToolResult } from "@repo/tools";
+import { CopyError } from "@repo/verify";
 import { type Controller, ConversationChanged } from "../commands/registry.ts";
 import { toolName } from "../commands/tools.ts";
 import { generationError, modeLabel, renderResult } from "../render/command.ts";
 import { diagnostic } from "../render.ts";
-import { approvalPanel } from "./approval.ts";
+import { approvalPanel, type Choice, type Review } from "./approval.ts";
 import { accent, emphasis, muted, promptEditor, safeText, warning } from "./editor.ts";
 import { generationOutput } from "./generation.ts";
 import { modelPicker } from "./picker.ts";
 import { type StopCode, terminalSignals } from "./signals.ts";
 import { renderTool } from "./tool-result.ts";
+import { selection, verify } from "./verification.ts";
 
 export async function runTerminal(controller: Controller, initial: CommandState) {
   const tui = new TuiMainScreen(new ProcessTerminal(), false, controller.directory);
@@ -120,9 +123,10 @@ export async function runTerminal(controller: Controller, initial: CommandState)
     edit();
   }
 
-  async function reviewTool(action: PendingTool | PendingEdit, signal: AbortSignal) {
-    const choice = Promise.withResolvers<Parameters<PendingTool["respond"]>[0]>();
-    const panel = approvalPanel(action.review, choice.resolve);
+  async function review(action: Review, signal: AbortSignal): Promise<Choice> {
+    if (signal.aborted || closing) return "cancel";
+    const choice = Promise.withResolvers<Choice>();
+    const panel = approvalPanel(action, choice.resolve);
     const cancelled = () => choice.resolve("cancel");
     signal.addEventListener("abort", cancelled, { once: true });
     controls.clear();
@@ -131,12 +135,19 @@ export async function runTerminal(controller: Controller, initial: CommandState)
     tui.requestRender();
     const answer = await choice.promise;
     signal.removeEventListener("abort", cancelled);
+    return answer;
+  }
+
+  async function reviewTool(action: PendingTool | PendingEdit, signal: AbortSignal) {
+    const answer = await review(action.review, signal);
     progress("Running locally");
     displayTool(await action.respond(answer));
   }
 
   function beginTool(input: string) {
     const abort = new AbortController();
+    if (/^\/verify(?:\s|$)/.test(input.trim()))
+      return track(abort, check(input, null, inferenceBudget(), abort.signal));
     const action = controller.tool(input, state, abort.signal);
     if (action.kind !== "review") return displayTool(action);
     track(
@@ -156,39 +167,101 @@ export async function runTerminal(controller: Controller, initial: CommandState)
     edit();
   }
 
+  async function generate(
+    input: string,
+    key: OperationKey,
+    budget: InferenceBudget,
+    signal: AbortSignal,
+    repair: boolean,
+  ) {
+    progress(repair ? "Requesting a repair" : "Generating");
+    const render = generationOutput();
+    let response: Text | undefined;
+    let complete = false;
+    for await (const event of controller.generate(input, key, state, signal, budget)) {
+      if (closing) continue;
+      if (event.type === "finish") complete = true;
+      if (!response) {
+        if (!repair) editor.addToHistory(safeText(input));
+        append(repair ? muted("Repair proposal") : promptLabel(input));
+        response = append("");
+      }
+      response.setText(render(event));
+      tui.requestRender();
+    }
+    if (
+      !complete ||
+      signal.aborted ||
+      closing ||
+      state.mode !== "code" ||
+      !controller.inference()?.withContext
+    )
+      return null;
+    const proposal = controller.proposal(key, state, signal);
+    if (!proposal) return null;
+    const result =
+      proposal.kind === "review"
+        ? proposal.respond(await review(proposal.review, signal))
+        : proposal;
+    if (!closing) append(renderTool(result));
+    return result.applied;
+  }
+
+  async function check(
+    input: string,
+    turn: string | null,
+    budget: InferenceBudget,
+    signal: AbortSignal,
+  ) {
+    try {
+      const target = turn ? { turns: [turn], test: null } : selection(input);
+      await verify({
+        controller,
+        state,
+        signal,
+        budget,
+        review,
+        progress,
+        ...target,
+        goal: turn
+          ? input
+          : "Preserve the latest approved changes while correcting the regressions.",
+        print(text) {
+          if (!closing) append(safeText(text));
+        },
+        repair: (prompt) =>
+          generate(prompt, operationKeySchema.parse(crypto.randomUUID()), budget, signal, true),
+      });
+    } catch (error) {
+      if (!closing)
+        append(
+          warning(
+            error instanceof CopyError
+              ? error.message
+              : signal.aborted
+                ? "Cancelled."
+                : "Verification stopped. Check /report, /logs and /diff before retrying.",
+          ),
+        );
+    }
+    if (!closing) {
+      reload();
+      edit();
+    }
+  }
+
   async function request(input: string, key: OperationKey, signal: AbortSignal) {
     const usage = input.trim() === "/usage";
-    progress(usage ? "Loading usage" : "Generating");
     try {
       if (usage) {
+        progress("Loading usage");
         const report = await controller.usage(state, signal);
         if (!closing) append(`${promptLabel(input)}${safeText(report)}\n`);
       } else {
-        const render = generationOutput();
-        let response: Text | undefined;
-        let complete = false;
-        for await (const event of controller.generate(input, key, state, signal)) {
-          if (closing) continue;
-          if (event.type === "finish") complete = true;
-          if (!response) {
-            editor.addToHistory(safeText(input));
-            append(promptLabel(input));
-            response = append("");
-          }
-          response.setText(render(event));
-          tui.requestRender();
-        }
-        if (
-          complete &&
-          !signal.aborted &&
-          !closing &&
-          state.mode === "code" &&
-          controller.inference()?.withContext
-        ) {
-          const proposal = controller.proposal(key, state, signal);
-          if (proposal?.kind === "review") return await reviewTool(proposal, signal);
-          if (proposal) return displayTool(proposal);
-        }
+        const budget = inferenceBudget();
+        const turn = await generate(input, key, budget, signal, false);
+        if (turn && !closing && !signal.aborted) return check(input, turn, budget, signal);
+        if (!closing && state.mode === "code") reload();
       }
     } catch (error) {
       if (closing) return;

@@ -54,7 +54,7 @@ function prepare(
 }
 
 function message(text: string) {
-  return { kind: "edit", message: text } as const;
+  return { kind: "edit", message: text, applied: null } as const;
 }
 
 function keepCurrent(context: EditContext) {
@@ -79,7 +79,7 @@ function keepCurrent(context: EditContext) {
     closeEdit(db, state, pending);
     return "Kept current files. Unresolved changes skipped.";
   };
-  return { lines, perform };
+  return { lines, perform, turn: null };
 }
 
 function reviewAction(context: EditContext, request: EditRequest) {
@@ -102,14 +102,14 @@ function reviewAction(context: EditContext, request: EditRequest) {
     const count = action.files.length;
     return `${action.undoOf ? "Undone" : "Applied"} · Turn ${turn} · ${count} ${count === 1 ? "file" : "files"}. Review with /diff ${turn}.`;
   }
-  return { lines, perform };
+  return { lines, perform, turn: action.undoOf ? null : action.id };
 }
 
 export function startEdit(context: EditContext, request: EditRequest) {
   const { db, state, signal } = context;
   const id = crypto.randomUUID();
   try {
-    const { lines, perform } = reviewAction(context, request);
+    const { lines, perform, turn } = reviewAction(context, request);
     if (Buffer.byteLength(lines.join("\n")) > 32768 || lines.length > 512)
       throw new EditError("Denied. The diff is too large to review. Split the change.");
     const review = {
@@ -139,7 +139,7 @@ export function startEdit(context: EditContext, request: EditRequest) {
         }));
         if (decision === "cancelled") return message("Cancelled.");
         if (decision !== "approved") return message("Denied. No files changed.");
-        return message(perform());
+        return { ...message(perform()), applied: turn };
       } catch (error) {
         return message(
           error instanceof EditError

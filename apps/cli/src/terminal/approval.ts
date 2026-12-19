@@ -8,8 +8,17 @@ import type { PendingEdit, PendingTool } from "@repo/tools";
 import { printable } from "../render.ts";
 import { accent, emphasis, muted, warning } from "./editor.ts";
 
-type Choice = Parameters<PendingTool["respond"]>[0];
-type Review = PendingTool["review"] | PendingEdit["review"];
+export type Choice = Parameters<PendingTool["respond"]>[0];
+export type Review =
+  | PendingTool["review"]
+  | PendingEdit["review"]
+  | {
+      tool: "verify" | "repair" | "install";
+      root: string;
+      cwd: string;
+      network: boolean;
+      lines: readonly string[];
+    };
 
 function quoted(value: string) {
   return printable(JSON.stringify(value)).replace(/ {2,}/g, (spaces) =>
@@ -21,9 +30,9 @@ function details(action: Review) {
   const common = [
     `Project    ${printable(action.root)}`,
     `Directory  ${printable(action.cwd)}`,
-    "Network    disabled",
+    action.network ? "Network    requested" : "Network    disabled",
   ];
-  if (action.tool === "patch") return [...common, ...action.lines.map(printable)];
+  if ("lines" in action) return [...common, ...action.lines.map(printable)];
   if (action.tool === "create")
     return [
       ...common,

@@ -22,6 +22,7 @@ Interactive tools use paths relative to the confirmed project root.
   /diff [turn-id]              Inspect the latest or selected edit
   /logs [id] [page]            Inspect a command and its redacted output
   /report [turn-id]            Read a saved verification result
+  /verify [turn-id] [test]     Compare original and edited code using Bun tests
   /undo [turn-id] [path]       Reverse a turn or a selected file after review
   /resume [id]                 Review an interrupted edit or undo
   /resume --keep               Keep current files and skip unresolved changes
@@ -45,7 +46,8 @@ Model calls for the terminal and exec (disabled by default)
   --context              Share filtered project excerpts and relevant history with this provider
                          Up to 6 calls, 16 read-only tools, 120 seconds and $0.10 estimated
                          Use /context to inspect sources and /approve-plan <request-id> to retain a plan
-                         Code proposes edits. Only an interactive review can apply them.
+                         Code proposes edits and offers verification after approval.
+                         Up to two repairs share the original model limits and require consent.
   --provider managed     Use the signed-in account and Gateway (openai/gpt-5-mini)
   --model <id>           Pin the model. With no provider this enables managed calls
   --provider direct      Use --model openai/<id> and a personal OpenAI key

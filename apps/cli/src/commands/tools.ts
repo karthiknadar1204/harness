@@ -10,6 +10,7 @@ export function toolName(input: string) {
     case "/create":
       return "create";
     case "/run":
+    case "/verify":
       return "run";
     case "/edit":
     case "/patch":
@@ -48,7 +49,11 @@ export function localTools(db: Parameters<typeof startTool>[0]["db"], workspace:
     if (toolName(input) === "edit") {
       const request = parseEdit(input);
       if (!request)
-        return { kind: "edit", message: "Denied. Check the edit syntax with /help." } as const;
+        return {
+          kind: "edit",
+          message: "Denied. Check the edit syntax with /help.",
+          applied: null,
+        } as const;
       return startEdit({ db, workspace, state, signal }, request);
     }
     return startTool({

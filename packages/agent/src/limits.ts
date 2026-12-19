@@ -10,6 +10,11 @@ export const limits = {
   outputBytes: 32_768,
   usd: 0.1,
 } as const;
+export function inferenceBudget() {
+  return { steps: 0, actions: 0, bytes: 0, spent: 0, elapsedMs: 0 };
+}
+export type InferenceBudget = ReturnType<typeof inferenceBudget>;
+
 function money(amount: string) {
   const [whole, fraction = ""] = amount.split(".");
   return BigInt((whole ?? "0") + fraction.padEnd(18, "0"));

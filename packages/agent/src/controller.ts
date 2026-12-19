@@ -51,6 +51,7 @@ const tools = [
   "/undo [turn-id] [path]       Reverse a turn or a selected file",
   "/resume [id]                 Review an interrupted edit or undo",
   "/resume --keep               Keep current files and skip unresolved changes",
+  "/verify [turn-id] [test]     Compare original and edited code with Bun tests",
   "/run bun --version           Check the isolated runtime",
   "/run bun ./file.ts           Run a script on read-only copies",
   "/run bun test ./a.test.ts    List extra input files after the entry point",

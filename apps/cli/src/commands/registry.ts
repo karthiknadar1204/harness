@@ -4,6 +4,7 @@ import {
   ConversationChanged,
   commandStatus,
   failedCommand,
+  type InferenceBudget,
   resolveModel,
   runCommand,
   runContext,
@@ -23,6 +24,7 @@ import {
   recentInputs,
 } from "@repo/session";
 import { startEdit } from "@repo/tools";
+import { CopyError, prepareVerification } from "@repo/verify";
 import { registerWorkspace, type Workspace } from "@repo/workspace";
 import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
@@ -178,7 +180,22 @@ export async function openController({
     inference: () => inference,
     usage: (state: CommandState, signal: AbortSignal) =>
       usageReport(db, state.conversationId, provider, signal),
-    generate(prompt: string, key: OperationKey, state: CommandState, signal: AbortSignal) {
+    verify(state: CommandState, signal: AbortSignal, ids: readonly string[], test: string | null) {
+      const latest = ids[0] ?? readEdit(db, state.conversationId, null, "turn")?.action.id;
+      if (!latest) throw new CopyError("No applied edits to verify in this conversation.");
+      const turns = ids.length ? [...ids] : [latest];
+      return {
+        turns,
+        action: prepareVerification({ db, state, signal, workspace: tools }, turns, test, []),
+      };
+    },
+    generate(
+      prompt: string,
+      key: OperationKey,
+      state: CommandState,
+      signal: AbortSignal,
+      budget: InferenceBudget,
+    ) {
       if (!provider || !choice) throw new Error("Select a provider before starting inference.");
       const options = {
         db,
@@ -196,7 +213,14 @@ export async function openController({
         provider.kind === "local" ? null : resolveModel(context, state, choice.modelId, Date.now());
       const modelId = selection?.model.id ?? choice.modelId;
       if (!modelId) throw new Error("A context model is required.");
-      return runContext({ ...options, modelId, selection, cwd: workspace.cwd, workspace: tools });
+      return runContext({
+        ...options,
+        modelId,
+        selection,
+        cwd: workspace.cwd,
+        workspace: tools,
+        budget,
+      });
     },
     tool,
     proposal(key: OperationKey, state: CommandState, signal: AbortSignal) {
