@@ -31,6 +31,12 @@ jobs:
         with:
           bun-version: 1.3.3
       - run: bun install --frozen-lockfile
+      - name: Provision the isolated Bun runtime
+        if: runner.os == 'Linux'
+        run: docker pull "$(bun -e 'import {sandboxImage} from "./packages/workspace/src/sandbox.ts"; console.log(sandboxImage)')"
+      - name: Verify live container isolation and process cleanup
+        if: runner.os == 'Linux'
+        run: HARNESS_REQUIRE_SANDBOX=1 bun test ./packages/workspace/test/sandbox.test.ts
       - run: bun run check
 
   account:

@@ -140,3 +140,49 @@ test("replacing the destination, parent or trusted root invalidates a pending cr
   expect(() => createWorkspaceFile(root, path, "changed", approval)).toThrow();
   expect(readdirSync(join(root, "src"))).toEqual([]);
 });
+
+test("a missing parent must not look like an absent ignore file", () => {
+  using tree = fixture();
+  expect(() => readWorkspaceFile(tree.root, "missing/.ignore", 10)).toThrow("directory");
+  expect(() => inspectNewFile(tree.root, "missing/new")).toThrow("directory");
+});
+
+test("directory swaps during reads never expose files through a link", async () => {
+  using tree = fixture();
+  const { root, outside } = tree;
+  writeFileSync(join(root, "src/note"), "public");
+  writeFileSync(join(outside, "note"), "private");
+  const run = `
+    import {renameSync,symlinkSync,unlinkSync} from "node:fs";
+    for(let i = 0; i < 500; i++) {
+      renameSync("src","original");
+      symlinkSync("../other","src");
+      if(!i) process.stdout.write("ready");
+      unlinkSync("src");
+      renameSync("original","src");
+    }
+  `;
+  const swap = Bun.spawn([process.execPath, "-e", run], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 4000,
+  });
+  try {
+    const ready = await swap.stdout.getReader().read();
+    expect(ready.done).toBe(false);
+    const observed = new Set<string>();
+    for (let i = 0; i < 250; i++) {
+      try {
+        observed.add(readWorkspaceFile(root, "src/note", 16).text);
+      } catch {}
+    }
+    expect(await swap.exited).toBe(0);
+    expect(await swap.stderr.text()).toBe("");
+    expect([...observed].every((text) => text === "public")).toBe(true);
+    expect(readWorkspaceFile(root, "src/note", 16).text).toBe("public");
+  } finally {
+    if (swap.exitCode === null) swap.kill();
+    await swap.exited;
+  }
+});
