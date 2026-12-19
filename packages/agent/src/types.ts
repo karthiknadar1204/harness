@@ -1,1 +1,3 @@
-export type AgentMode = "ask" | "plan" | "code";
+import type { TurnIntent } from "@repo/contracts/operations";
+
+export type AgentMode = TurnIntent["mode"];

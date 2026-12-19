@@ -1,7 +1,1 @@
-{
-  "extends": "@repo/typescript-config/bun.json",
-  "include": ["src"],
-  "compilerOptions": {
-    "types": []
-  }
-}
+{ "extends": "@repo/typescript-config/bun.json", "include": ["src"] }

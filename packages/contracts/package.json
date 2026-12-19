@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./account": "./src/account.ts"
+    "./account": "./src/account.ts",
+    "./operations": "./src/operations.ts"
   },
   "scripts": {
     "lint": "biome check .",
-    "check-types": "tsc --noEmit"
+    "check-types": "tsc --noEmit",
+    "test": "bun test ./test"
   },
   "dependencies": {
     "zod": "4.6.7"

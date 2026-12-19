@@ -105,8 +105,12 @@
     "packages/agent": {
       "name": "@repo/agent",
       "version": "0.1.0",
+      "dependencies": {
+        "@repo/contracts": "workspace:*",
+      },
       "devDependencies": {
         "@repo/typescript-config": "workspace:*",
+        "@types/bun": "1.3.3",
         "typescript": "7.0.2",
       },
     },
