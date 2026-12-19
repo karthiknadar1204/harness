@@ -28,5 +28,9 @@ export async function verifiedSession(profile: string) {
   const { origin, lookup } = profileSession(profile);
   const session = await lookup();
   if (!session.account) throw new Error(session.error);
-  return { ...session, account: { origin, userId: session.account.id } };
+  return {
+    ...session,
+    email: session.account.email,
+    account: { origin, userId: session.account.id },
+  };
 }

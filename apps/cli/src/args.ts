@@ -15,6 +15,16 @@ export type PreferenceCommand =
   | { kind: "models-get"; json: boolean }
   | { kind: "models-set"; modelId: ModelId; requestId: OperationKey | undefined; json: boolean };
 
+export type ExecCommand = {
+  kind: "exec";
+  cwd: string;
+  trustRoot: string | undefined;
+  requestId: OperationKey;
+  json: boolean;
+  account: boolean;
+  input: string;
+};
+
 export type QueueCommand = {
   kind: "queue";
   cwd: string;
@@ -29,6 +39,7 @@ export type Command =
   | ModelsCommand
   | PreferenceCommand
   | QueueCommand
+  | ExecCommand
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "account"; action: AccountAction }
@@ -117,7 +128,44 @@ function parseQueue(args: string[]): Command {
   };
 }
 
+function parseExec(args: string[]): Command {
+  const { values, positionals, tokens } = parseArgs({
+    args,
+    tokens: true,
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h" },
+      cwd: { type: "string", short: "c" },
+      "trust-root": { type: "string" },
+      "request-id": { type: "string" },
+      account: { type: "boolean" },
+      json: { type: "boolean" },
+    },
+  });
+  if (values.help) return { kind: "help" };
+  rejectDuplicates(tokens);
+  const [input] = positionals;
+  if (positionals.length !== 1 || !input)
+    throw new Error("Pass one prompt to exec or use exec - to read standard input.");
+  if (values.cwd === "") throw new Error("--cwd requires a directory.");
+  const key = operationKeySchema.safeParse(values["request-id"] ?? crypto.randomUUID());
+  if (!key.success)
+    throw new Error(
+      "Invalid --request-id. Use 1–128 letters, digits or ._:- and start with a letter or digit.",
+    );
+  return {
+    kind: "exec",
+    cwd: values.cwd ?? process.cwd(),
+    trustRoot: values["trust-root"],
+    json: values.json ?? false,
+    account: values.account ?? false,
+    requestId: key.data,
+    input,
+  };
+}
+
 export function parseCommand(args: string[]): Command {
+  if (args[0] === "exec") return parseExec(args.slice(1));
   if (args[0] === "models") return parseModels(args.slice(1));
   if (args[0] === "queue") return parseQueue(args.slice(1));
   const { values, positionals } = parseArgs({

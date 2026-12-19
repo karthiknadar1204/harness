@@ -1,0 +1,76 @@
+import { basename, dirname } from "node:path";
+import {
+  type CommandContext,
+  commandStatus,
+  failedCommand,
+  runCommand,
+  stopEvents,
+} from "@repo/agent";
+import type { CommandEvents } from "@repo/contracts/events";
+import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
+import { commitCommand, openJournal, readCommandState, recentInputs } from "@repo/session";
+import { registerWorkspace, type Workspace } from "@repo/workspace";
+import { modelSource } from "../model-source.ts";
+import type { loadSettings } from "../settings.ts";
+
+type Options = {
+  workspace: Workspace;
+  settings: Awaited<ReturnType<typeof loadSettings>>;
+  managed: boolean;
+};
+export type Controller = Awaited<ReturnType<typeof openController>>;
+
+export async function openController({ workspace, settings, managed }: Options) {
+  const { account, access, catalogue, source } = await modelSource(settings.profile, managed);
+  const { root, profile, worktreeId } = await registerWorkspace({ workspace, ...settings });
+  const scope = { kind: "project", account, profile, worktreeId } as const;
+  const db = await openJournal({ stateDir: settings.stateDir, root, scope });
+  const context: CommandContext = {
+    project: basename(root) || root,
+    root,
+    cwd: workspace.cwd,
+    profile,
+    access,
+    catalogue,
+    source,
+    profileModel: settings.profileModel,
+  };
+
+  function execute(input: string, key: OperationKey): CommandEvents {
+    const result = commitCommand(db, {
+      key,
+      input,
+      execute: (state) => runCommand({ context, state, input, requestId: key }),
+    });
+    if ("events" in result) return result.events;
+    return failedCommand(
+      key,
+      result.kind === "conflict"
+        ? "Request ID conflict. This key was used for different input."
+        : "The seven-day retry window for this request expired.",
+    );
+  }
+
+  function interrupt(exitCode: Parameters<typeof stopEvents>[1]): CommandEvents {
+    const key = operationKeySchema.parse(crypto.randomUUID());
+    const events = stopEvents(key, exitCode);
+    const result = commitCommand(db, {
+      key,
+      input: `/${events[0].command}`,
+      execute: (state) => ({ state, events }),
+    });
+    if (!("events" in result)) throw new Error("Cannot record terminal interruption.");
+    return result.events;
+  }
+
+  return {
+    execute,
+    interrupt,
+    status: () => commandStatus(context, readCommandState(db), Date.now()),
+    history: () => recentInputs(db, readCommandState(db).conversationId),
+    directory: dirname(db.filename),
+    [Symbol.dispose]() {
+      db.close();
+    },
+  };
+}

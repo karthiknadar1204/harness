@@ -1,5 +1,6 @@
 import { type Command, parseCommand } from "./args.ts";
 import { runAccountCommand } from "./commands/account.ts";
+import { runExec } from "./commands/exec.ts";
 import { listModels } from "./commands/models.ts";
 import { runPreference } from "./commands/models-set.ts";
 import { queueTurn } from "./commands/queue.ts";
@@ -18,6 +19,7 @@ async function main(args: string[]): Promise<number> {
   if (command.kind === "start") return start(command.cwd);
   if (command.kind === "models") return listModels(command);
   if (command.kind === "models-set" || command.kind === "models-get") return runPreference(command);
+  if (command.kind === "exec") return runExec(command);
   if (command.kind === "queue") return queueTurn(command);
   if (command.kind === "account") return runAccountCommand(command.action);
   process.stdout.write(command.kind === "version" ? versionText : helpText);

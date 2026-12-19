@@ -53,6 +53,12 @@ export async function createTerminal(origin: string) {
     return capture([command], service, null);
   }
 
+  function execProject(scope: "account" | "local", requestId: string, input: string) {
+    const args = ["exec", "--json", "--trust-root", project, "--request-id", requestId];
+    if (scope === "account") args.push("--account");
+    return capture([...args, input], origin, null);
+  }
+
   function queue(
     scope: "account" | "local",
     requestId: string,
@@ -113,6 +119,7 @@ export async function createTerminal(origin: string) {
 
   return {
     exec,
+    execProject,
     login,
     queue,
     models,

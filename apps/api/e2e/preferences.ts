@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
 import type { AccountDatabase } from "@repo/account-db";
+import { commandEventsSchema } from "@repo/contracts/events";
 import { modelIdSchema, selectionReceiptSchema } from "@repo/contracts/models";
 import {
   currentPreferenceSchema,
@@ -96,16 +97,82 @@ async function interruptChange(scenario: Scenario) {
   }
 }
 
+function events({ exit, stdout }: Awaited<ReturnType<Terminal["execProject"]>>) {
+  const lines = stdout
+    .trimEnd()
+    .split("\n")
+    .map((line): unknown => JSON.parse(line));
+  const [, output, finish] = commandEventsSchema.parse(lines);
+  expect(exit).toBe(finish.exitCode);
+  return { output, outcome: finish.outcome };
+}
+
+async function projectStatus(terminal: Terminal, scope: "account" | "local", key: string) {
+  const { output, outcome } = events(await terminal.execProject(scope, key, "/status"));
+  expect(outcome).toBe("success");
+  if (output.type !== "status") throw new Error("Expected project status.");
+  expect(key).toBe(output.requestId);
+  return output;
+}
+
+async function checkProject(terminal: Terminal, key: string) {
+  const managed = await projectStatus(terminal, "account", key);
+  expect(managed).toMatchObject({
+    connection: "managed",
+    account: "developer@example.com",
+    model: { id: secondModel, source: "account" },
+  });
+  const local = await projectStatus(terminal, "local", key);
+  expect(local).toMatchObject({
+    connection: "local",
+    account: null,
+    model: { id: "openai/gpt-5-mini" },
+  });
+  expect(local.conversationId).not.toBe(managed.conversationId);
+  const list = events(await terminal.execProject("account", crypto.randomUUID(), "/model"));
+  expect(list.outcome).toBe("success");
+  if (list.output.type !== "models") throw new Error("Expected model choices.");
+  expect(list.output.active).toBe(secondModel);
+  expect(list.output.items.find((model) => model.id === "openai/gpt-5-mini")?.availability).toEqual(
+    {
+      status: "restricted",
+      reason: "model_policy",
+    },
+  );
+  const rejected = events(
+    await terminal.execProject("account", crypto.randomUUID(), "/model openai/gpt-5-mini"),
+  );
+  expect(rejected.outcome).toBe("invalid");
+  const prompt = events(
+    await terminal.execProject("account", crypto.randomUUID(), "Inspect project"),
+  );
+  expect(prompt.outcome).toBe("unavailable");
+  return managed;
+}
+
 async function checkIsolation(
   { db, userId, terminal, otherPage, response, whileSignedOut }: Scenario,
   original: z.infer<typeof receipt>,
 ) {
+  const key = crypto.randomUUID();
+  const owner = await checkProject(terminal, key);
   expect((await terminal.exec("logout", terminal.origin)).exit).toBe(0);
+  const blocked = await terminal.execProject("account", key, "/status");
+  expect(blocked.exit).toBe(1);
+  expect(blocked.stdout).toBe("");
+  expect(blocked.stderr).toContain("Not signed in");
   expect((await terminal.getPreference()).exit).toBe(1);
   await whileSignedOut();
   await confirm(otherPage, terminal, "Approve");
   expect((await terminal.exec("whoami", terminal.origin)).stdout).toContain("other@example.com");
   expect(await read(terminal)).toBeNull();
+  const other = await projectStatus(terminal, "account", key);
+  expect(other).toMatchObject({
+    connection: "managed",
+    account: "other@example.com",
+    model: { id: firstModel, source: "default" },
+  });
+  expect(other.conversationId).not.toBe(owner.conversationId);
   const denied = await otherPage.request.get(`/api/operations/${original.operationId}`);
   expect(denied.status()).toBe(404);
   const separate = await save(terminal, firstModel, original.requestId);
@@ -218,4 +285,6 @@ export async function checkPreferences(scenario: Scenario) {
   expect(expired.stderr).toContain("expired");
   expect(expired.stderr).not.toContain("Retry the same");
   expect(await read(terminal)).toEqual(latest);
+  const calls = await db.$client.query("SELECT id FROM operations WHERE kind='model-call'");
+  expect(calls.rows).toEqual([]);
 }

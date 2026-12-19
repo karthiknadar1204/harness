@@ -14,6 +14,7 @@ Show the current project and Git status after confirming the directory.
   whoami                 Check the current CLI account
   logout                 Revoke the current CLI session
   models                 List public language models offline
+  exec <prompt | ->      Run one command or read a prompt from a pipe
   queue                  Save an Ask prompt locally without calling a model
 
 Model catalogue options
@@ -28,6 +29,16 @@ Account model preferences
 
 Retry a save within seven days with the same account, model ID and request ID.
 A retry shows the original revision and the current setting.
+
+Exec options
+  --trust-root <path>    Required exact canonical project root, even with --cwd
+  --account              Use the verified account and its model preferences
+  --request-id <key>     Replay the original result for identical input within seven days
+  --json                 Write version 1 JSON Lines on stdout
+
+Use exec - to read standard input. Pass a single quoted prompt or slash command otherwise.
+Exec returns 0 for success, 1 for an error, 2 for invalid input, 3 for unavailable inference.
+Interrupts return 130 or 143. A closed connection returns 129 or 141.
 
 Queue options
   --model <id>           Select a model by its exact ID from harness models
