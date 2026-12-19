@@ -6,7 +6,7 @@ import { bundledCatalogue } from "@repo/models/catalogue";
 import { inspectWorkspace } from "@repo/tools";
 import { workspaceIdentity } from "@repo/workspace";
 import { limits, reserveCost, totalUsage } from "../src/limits.ts";
-import { repeatedActions } from "../src/repeated-actions.ts";
+import { inspectionOutcome, repeatedActions } from "../src/repeated-actions.ts";
 
 test("a repeated literal search stops within the step budget unless the evidence changed", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-repeat-")));
@@ -50,4 +50,13 @@ test("usage preserves exact dollars and unknown amounts, high costs fail before 
   expect(
     reserveCost({ ...model, pricing: { ...model.pricing, input: "1" } }, 500, 1),
   ).toBeGreaterThan(limits.usd);
+});
+
+test("duplicate reads end inspection and allow a final answer only when there is evidence", () => {
+  const read = { tool: "read", path: "src/money.js", start: 1, end: 100 } as const;
+  const search = { tool: "search", path: ".", query: "receipt" } as const;
+  expect(inspectionOutcome([read], 0, true)).toBe("answer");
+  expect(inspectionOutcome([read], 0, false)).toBe("stop");
+  expect(inspectionOutcome([search], 0, true)).toBe("stop");
+  expect(inspectionOutcome([read, search], 1, true)).toBe("continue");
 });

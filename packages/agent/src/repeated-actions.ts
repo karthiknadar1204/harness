@@ -10,3 +10,12 @@ export function repeatedActions() {
     return false;
   };
 }
+
+export function inspectionOutcome(
+  batch: readonly Inspection[],
+  newActions: number,
+  hasEvidence: boolean,
+) {
+  if (newActions > 0) return "continue";
+  return hasEvidence && batch.every((action) => action.tool === "read") ? "answer" : "stop";
+}

@@ -20,7 +20,7 @@ import {
 import { type Evidence, inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseResponse, verifiedAnswer } from "./modes/ask.ts";
-import { repeatedActions } from "./repeated-actions.ts";
+import { inspectionOutcome, repeatedActions } from "./repeated-actions.ts";
 import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
 
 type Options = RunOptions & {
@@ -110,6 +110,8 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
   const delivered = new Set<Evidence>();
   let correction: string | undefined;
   let corrections = 0;
+  let answerOnly = false;
+  let inspections = 0;
   const calls: Usage[] = [];
   const repeated = repeatedActions();
   const contextWindow = Math.min(limits.window, selection?.model.contextWindow ?? limits.window);
@@ -130,7 +132,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
         ? null
         : !actions.some((entry) => entry.result.files.length)
           ? "inspect"
-          : position === limits.steps
+          : answerOnly || position === limits.steps
             ? "answer"
             : "decide";
     const overhead = format ? inspectionOverhead(format) : 0;
@@ -249,16 +251,29 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
           continue;
         }
       }
+      if (answerOnly) return stop(key, "repeated", "repeated action");
+      const before = actions.length;
       for (const action of decision.actions) {
         signal.throwIfAborted();
-        if (actions.length >= limits.actions) return stop(key, "limit", "tool limit");
+        if (++inspections > limits.actions) return stop(key, "limit", "tool limit");
         const result = await inspectWorkspace(workspace, action, signal).catch(() => null);
         signal.throwIfAborted();
         if (!result) return stop(key, "denied", "inspection denied");
         batch.push({ action, result });
-        if (repeated(action, result)) return stop(key, "repeated", "repeated action");
+        if (repeated(action, result)) continue;
 
         actions.push({ action, result });
+      }
+      const outcome = inspectionOutcome(
+        decision.actions,
+        actions.length - before,
+        files.length > 0,
+      );
+      if (outcome === "stop") return stop(key, "repeated", "repeated action");
+      if (outcome === "answer") {
+        answerOnly = true;
+        correction =
+          "The requested ranges have already been supplied. Inspection is complete. Return only a final answer with references based on those ranges.";
       }
     } finally {
       recordContextStep(db, turn, position, { callId, manifest, actions: batch });
