@@ -1,0 +1,4 @@
+interface:
+  display_name: "Marcel"
+  short_description: "Deploy and inspect Marcel projects with the CLI"
+  default_prompt: "Use $marcel to inspect the linked project and verify its latest preview."
