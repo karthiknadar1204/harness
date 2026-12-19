@@ -1,0 +1,156 @@
+import { randomUUID } from "node:crypto";
+import {
+  type CommandEvents,
+  type CommandName,
+  type CommandState,
+  type CommandStatus,
+  type Completion,
+  modeSchema,
+} from "@repo/contracts/events";
+import type { OperationKey } from "@repo/contracts/operations";
+import { activeModel, disabledReason, type ModelContext, modelChoices } from "./catalogue.ts";
+import { commandEvents } from "./events.ts";
+import type { AgentMode } from "./types.ts";
+
+export type CommandContext = ModelContext & {
+  project: string;
+  root: string;
+  cwd: string;
+  profile: string;
+};
+type Request = {
+  context: CommandContext;
+  state: CommandState;
+  input: string;
+  requestId: OperationKey;
+};
+type Step = { state: CommandState; events: CommandEvents };
+
+const modes = { ask: "Ask", plan: "Plan", code: "Code" } satisfies Record<AgentMode, string>;
+const commands = {
+  help: "/help           Show these commands",
+  status: "/status         Show project, account, model and context limits",
+  model: "/model [id]     Browse models or select one for this conversation",
+  mode: "/mode [name]    Show the mode or choose ask, plan or code",
+  new: "/new            Start a new conversation in Ask mode",
+  exit: "/exit           Close Harness",
+} satisfies Partial<Record<CommandName, string>>;
+const success = { outcome: "success", exitCode: 0 } as const;
+const invalid = { outcome: "invalid", exitCode: 2 } as const;
+
+export function commandStatus(
+  context: CommandContext,
+  state: CommandState,
+  now: number,
+): CommandStatus {
+  const { project, root, cwd, profile, access, source, catalogue } = context;
+  return {
+    type: "status",
+    project,
+    root,
+    cwd,
+    profile,
+    mode: state.mode,
+    conversationId: state.conversationId,
+    account: access.kind === "managed" ? access.email : null,
+    connection: access.kind,
+    ...activeModel(context, state, now),
+    catalogue: {
+      source,
+      ageMs: Math.max(0, now - catalogue.fetchedAt),
+      count: catalogue.models.length,
+    },
+  };
+}
+
+export function runCommand({ context, state, input, requestId }: Request): Step {
+  const now = Date.now();
+  function message(
+    command: CommandName,
+    text: string,
+    completion: Completion,
+    next: CommandState,
+  ): Step {
+    return {
+      state: next,
+      events: commandEvents(requestId, command, { type: "message", text }, completion),
+    };
+  }
+  const text = input.trim();
+  if (!text.startsWith("/") || /[\r\n]/.test(text))
+    return message(
+      "prompt",
+      "Inference unavailable. No model was called. Use /help for local commands.",
+      { outcome: "unavailable", exitCode: 3 },
+      state,
+    );
+  const [verb, arg, extra] = text.split(/\s+/, 3);
+  if (extra || (arg && verb !== "/mode" && verb !== "/model"))
+    return message(
+      "invalid",
+      "Unexpected arguments. Use /help for command syntax.",
+      invalid,
+      state,
+    );
+  switch (verb) {
+    case "/help":
+      return message("help", ["Commands", ...Object.values(commands)].join("\n"), success, state);
+    case "/status":
+      return {
+        state,
+        events: commandEvents(requestId, "status", commandStatus(context, state, now), success),
+      };
+    case "/mode": {
+      if (!arg)
+        return message(
+          "mode",
+          `Current mode  ${modes[state.mode]}. Choose ask, plan or code.`,
+          success,
+          state,
+        );
+      const mode = modeSchema.safeParse(arg.toLowerCase());
+      if (!mode.success)
+        return message("mode", "Use /mode ask, /mode plan or /mode code.", invalid, state);
+      return message("mode", `Mode set to ${modes[mode.data]}.`, success, {
+        ...state,
+        mode: mode.data,
+      });
+    }
+    case "/model": {
+      const items = modelChoices(context, state.mode, now);
+      if (!arg) {
+        const active = activeModel(context, state, now).model?.id ?? null;
+        return {
+          state,
+          events: commandEvents(requestId, "model", { type: "models", active, items }, success),
+        };
+      }
+      const choice = items.find((item) => item.id === arg);
+      if (!choice)
+        return message("model", "Unknown model. Use /model to see the catalogue.", invalid, state);
+      const reason = disabledReason(choice);
+      if (reason) return message("model", `${choice.id} · ${reason}.`, invalid, state);
+      return message("model", `Model set to ${choice.id}.`, success, {
+        ...state,
+        modelId: choice.id,
+      });
+    }
+    case "/new": {
+      const conversationId = randomUUID();
+      return message("new", `New conversation  ${conversationId}`, success, {
+        conversationId,
+        mode: "ask",
+        modelId: null,
+      });
+    }
+    case "/exit":
+      return message("exit", "Goodbye.", success, state);
+    default:
+      return message(
+        "invalid",
+        "Unknown command. Use /help to see available commands.",
+        invalid,
+        state,
+      );
+  }
+}

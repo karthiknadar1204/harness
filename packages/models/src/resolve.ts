@@ -9,6 +9,14 @@ export type ModelPolicy = {
   spend: "within-limit" | "exhausted" | "unknown";
   compatibility: "verified" | "failed" | "unknown";
 };
+export const unverifiedPolicy: ModelPolicy = {
+  adapter: "unknown",
+  allowedModels: null,
+  access: "unknown",
+  spend: "unknown",
+  compatibility: "unknown",
+};
+
 type Check = { model: Model; mode: TurnIntent["mode"]; policy: ModelPolicy; now: number };
 
 export type { Availability } from "@repo/contracts/models";

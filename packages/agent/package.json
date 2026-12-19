@@ -8,7 +8,8 @@
   },
   "scripts": {
     "lint": "biome check .",
-    "check-types": "tsc --noEmit"
+    "check-types": "tsc --noEmit",
+    "test": "bun test ./test"
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
@@ -16,6 +17,7 @@
     "@types/bun": "1.3.3"
   },
   "dependencies": {
-    "@repo/contracts": "workspace:*"
+    "@repo/contracts": "workspace:*",
+    "@repo/models": "workspace:*"
   }
 }

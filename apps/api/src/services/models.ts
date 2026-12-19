@@ -1,5 +1,10 @@
 import type { Catalogue, ModelId } from "@repo/contracts/models";
-import { codeCapability, type ModelPolicy, resolveAvailability } from "@repo/models";
+import {
+  codeCapability,
+  type ModelPolicy,
+  resolveAvailability,
+  unverifiedPolicy,
+} from "@repo/models";
 import {
   bundledCatalogue,
   cacheDirectory,
@@ -24,14 +29,6 @@ const publicTtl = 60 * 60_000;
 const retryDelay = 60_000;
 const privateTtl = 15_000;
 const maxAccounts = 64;
-
-const unverified: ModelPolicy = {
-  adapter: "unknown",
-  allowedModels: null,
-  access: "unknown",
-  spend: "unknown",
-  compatibility: "unknown",
-};
 
 function publicFeed(source: ModelOptions["catalogue"]) {
   let current: Feed = { source: "bundled", catalogue: bundledCatalogue() };
@@ -70,8 +67,8 @@ function modelPolicy(
   policies: ModelPolicies | undefined,
   allowed: ReadonlySet<ModelId> | null,
 ): ModelPolicy {
-  if (allowed && !allowed.has(id)) return { ...unverified, allowedModels: [] };
-  return policies?.get(id) ?? unverified;
+  if (allowed && !allowed.has(id)) return { ...unverifiedPolicy, allowedModels: [] };
+  return policies?.get(id) ?? unverifiedPolicy;
 }
 
 function annotate(

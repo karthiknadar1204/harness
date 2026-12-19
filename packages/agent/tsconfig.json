@@ -1,1 +1,1 @@
-{ "extends": "@repo/typescript-config/bun.json", "include": ["src"] }
+{ "extends": "@repo/typescript-config/bun.json", "include": ["src", "test"] }

@@ -13,6 +13,7 @@
     "test:terminal": "bun test ./test/terminal"
   },
   "dependencies": {
+    "@earendil-works/pi-tui": "1.10.0",
     "@repo/agent": "workspace:*",
     "@repo/contracts": "workspace:*",
     "@repo/models": "workspace:*",
