@@ -33,3 +33,27 @@ test("rejects credentials in origins, insecure deployments and invalid database 
   }
   expect(() => parseEnvironment({ ...valid, DATABASE_URL: "file:///db" })).toThrow("DATABASE_URL");
 });
+
+test("the optional deployment allowlist accepts only complete interactive model IDs", () => {
+  expect(parseEnvironment(valid).HARNESS_ALLOWED_MODELS).toBeUndefined();
+  const settings = parseEnvironment({
+    ...valid,
+    HARNESS_ALLOWED_MODELS: "openai/gpt-5-mini, anthropic/claude-sonnet-4.6",
+  });
+  expect(settings.HARNESS_ALLOWED_MODELS?.join(",")).toBe(
+    "openai/gpt-5-mini,anthropic/claude-sonnet-4.6",
+  );
+  for (const HARNESS_ALLOWED_MODELS of [
+    "",
+    " ",
+    "malformed",
+    "x/y,",
+    "x/y,,a/b",
+    "x/*",
+    "x/y-batch",
+  ]) {
+    expect(() => parseEnvironment({ ...valid, HARNESS_ALLOWED_MODELS })).toThrow(
+      "HARNESS_ALLOWED_MODELS",
+    );
+  }
+});

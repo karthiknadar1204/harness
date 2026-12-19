@@ -3,9 +3,17 @@ import type { Auth } from "@repo/auth";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { accountRoutes } from "./routes/account.ts";
+import { modelRoutes } from "./routes/models.ts";
 import { operationRoutes } from "./routes/operations.ts";
+import type { ModelOptions } from "./services/models.ts";
 
-export function createApp({ auth, db }: { auth: Auth; db: AccountDatabase }) {
+type AppOptions = { auth: Auth; db: AccountDatabase; models?: ModelOptions };
+
+export function createApp({
+  auth,
+  db,
+  models = { catalogue: "bundled", accounts: new Map(), allowedModels: null },
+}: AppOptions) {
   const app = new Hono();
   app.onError((_error, c) => c.json({ error: "internal_error" }, 500));
   app.get("/health", (c) => c.json({ status: "ok" }));
@@ -25,5 +33,6 @@ export function createApp({ auth, db }: { auth: Auth; db: AccountDatabase }) {
   app.use("/api/auth/*", bodyLimit({ maxSize: 16 * 1024 }));
   app.route("/api", accountRoutes(auth));
   app.route("/api", operationRoutes(auth, db));
+  app.route("/v1", modelRoutes(auth, models));
   return app;
 }

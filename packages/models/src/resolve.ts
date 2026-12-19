@@ -1,4 +1,4 @@
-import type { Catalogue, Model, ModelSelection } from "@repo/contracts/models";
+import type { Availability, Catalogue, Model, ModelSelection } from "@repo/contracts/models";
 import type { TurnIntent } from "@repo/contracts/operations";
 import { codeCapability } from "./capabilities.ts";
 
@@ -10,10 +10,8 @@ export type ModelPolicy = {
   compatibility: "verified" | "failed" | "unknown";
 };
 type Check = { model: Model; mode: TurnIntent["mode"]; policy: ModelPolicy; now: number };
-export type Availability = {
-  status: "unknown" | "restricted" | "unavailable" | "available";
-  reason: string;
-};
+
+export type { Availability } from "@repo/contracts/models";
 
 export function resolveAvailability({ model, mode, policy, now }: Check): Availability {
   if (model.deprecatedAt !== null && model.deprecatedAt <= now)

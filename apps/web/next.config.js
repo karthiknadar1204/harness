@@ -15,7 +15,10 @@ const nextConfig = {
     incomingRequests: { ignore: [/^\/(?:api\/auth|device|login)\b/] },
   },
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${api.origin}/api/:path*` }];
+    return [
+      { source: "/api/:path*", destination: `${api.origin}/api/:path*` },
+      { source: "/v1/models", destination: `${api.origin}/v1/models` },
+    ];
   },
   async headers() {
     return [

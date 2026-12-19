@@ -116,3 +116,42 @@ export const modelSelectionSchema = z.strictObject({
     .nullable(),
 });
 export type ModelSelection = z.infer<typeof modelSelectionSchema>;
+
+export const availabilitySchema = z.strictObject({
+  status: z.enum(["available", "restricted", "unavailable", "unknown"]),
+  reason: z.string().min(1).max(128),
+});
+export type Availability = z.infer<typeof availabilitySchema>;
+export const managedCatalogueSchema = z
+  .strictObject({
+    ...catalogueSchema.shape,
+    source: z.enum(["bundled", "cache", "network"]),
+    models: z
+      .array(
+        modelSchema.safeExtend({
+          codeCapability: z.enum(["unknown", "unsupported", "unverified"]),
+          availability: z.strictObject({
+            ask: availabilitySchema,
+            plan: availabilitySchema,
+            code: availabilitySchema,
+          }),
+        }),
+      )
+      .min(1)
+      .max(5000),
+  })
+  .transform(({ models, source, ...header }, ctx) => {
+    const parsed = catalogueSchema.safeParse({
+      ...header,
+      models: models.map(({ availability, codeCapability, ...model }) => model),
+    });
+    if (!parsed.success) {
+      ctx.addIssue({ code: "custom", message: "Invalid managed catalogue revision." });
+      return z.NEVER;
+    }
+    return {
+      source,
+      catalogue: parsed.data,
+      availability: new Map(models.map((model) => [model.id, model.availability])),
+    };
+  });

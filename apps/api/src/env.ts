@@ -1,4 +1,5 @@
 import { accountOriginSchema } from "@repo/contracts/account";
+import { modelIdSchema } from "@repo/contracts/models";
 import { z } from "zod";
 
 const environment = z.object({
@@ -7,6 +8,11 @@ const environment = z.object({
   BETTER_AUTH_SECRET: z.string().trim().min(32),
   GITHUB_CLIENT_ID: z.string().trim().min(1),
   GITHUB_CLIENT_SECRET: z.string().trim().min(1),
+  HARNESS_ALLOWED_MODELS: z
+    .string()
+    .transform((value) => value.split(",").map((id) => id.trim()))
+    .pipe(z.array(modelIdSchema).min(1).max(5000))
+    .optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
 });
 
