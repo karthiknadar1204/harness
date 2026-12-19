@@ -5,16 +5,16 @@ import {
   Text,
   TuiMainScreen,
 } from "@earendil-works/pi-tui";
-import { type CommandEvents, commandInputSchema } from "@repo/contracts/events";
+import { type CommandEvents, type CommandState, commandInputSchema } from "@repo/contracts/events";
 import { maxPromptLength, operationKeySchema } from "@repo/contracts/operations";
-import type { Controller } from "../commands/registry.ts";
+import { type Controller, ConversationChanged } from "../commands/registry.ts";
 import { modeLabel, renderResult } from "../render/command.ts";
 import { diagnostic } from "../render.ts";
 import { accent, emphasis, muted, promptEditor, safeText, warning } from "./editor.ts";
 import { modelPicker } from "./picker.ts";
 import { type StopCode, terminalSignals } from "./signals.ts";
 
-export async function runTerminal(controller: Controller) {
+export async function runTerminal(controller: Controller, initial: CommandState) {
   const tui = new TuiMainScreen(new ProcessTerminal(), false, controller.directory);
   const transcript = new Container();
   const controls = new Container();
@@ -22,10 +22,11 @@ export async function runTerminal(controller: Controller) {
   const done = Promise.withResolvers<CommandEvents>();
   let closing = false;
   let picking = false;
-  let editor = promptEditor(tui, controller.history(), submit);
+  let state = initial;
+  let editor = promptEditor(tui, controller.history(state), submit);
 
   function refresh() {
-    const { mode, model, connection } = controller.status();
+    const { mode, model, connection } = controller.status(state);
     const info = [modeLabel(mode), model?.id ?? "No model", connection].join("  ·  ");
     footer.setText(`${accent(info)}    ${muted("/help  ·  Ctrl+J newline  ·  ↑ history")}`);
     tui.requestRender();
@@ -48,6 +49,13 @@ export async function runTerminal(controller: Controller) {
     transcript.addChild(new Text(text, 0, 0));
   }
 
+  function reload() {
+    const previous = state.conversationId;
+    state = controller.readState();
+    if (previous !== state.conversationId) transcript.clear();
+    editor = promptEditor(tui, controller.history(state), submit);
+  }
+
   function stop(code: StopCode) {
     if (closing) return;
     closing = true;
@@ -62,7 +70,7 @@ export async function runTerminal(controller: Controller) {
     if (closing) return;
     try {
       const events = controller.interrupt(130);
-      editor = promptEditor(tui, controller.history(), submit);
+      reload();
       append(muted(renderResult(events[1])));
       edit();
     } catch (error) {
@@ -106,10 +114,15 @@ export async function runTerminal(controller: Controller) {
         tui.requestRender();
         return;
       }
-      show(controller.execute(input, operationKeySchema.parse(crypto.randomUUID())), input);
+      const key = operationKeySchema.parse(crypto.randomUUID());
+      const result = controller.execute(input, key, state);
+      if (result.state) state = result.state;
+      show(result.events, input);
     } catch (error) {
+      if (error instanceof ConversationChanged) reload();
+      if (!picking) editor.setText(safeText(input));
       append(warning(diagnostic(error)));
-      tui.requestRender();
+      edit();
     }
   }
 

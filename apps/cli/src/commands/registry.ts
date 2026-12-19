@@ -6,7 +6,7 @@ import {
   runCommand,
   stopEvents,
 } from "@repo/agent";
-import type { CommandEvents } from "@repo/contracts/events";
+import type { CommandEvents, CommandState } from "@repo/contracts/events";
 import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import { commitCommand, openJournal, readCommandState, recentInputs } from "@repo/session";
 import { registerWorkspace, type Workspace } from "@repo/workspace";
@@ -19,6 +19,8 @@ type Options = {
   managed: boolean;
 };
 export type Controller = Awaited<ReturnType<typeof openController>>;
+
+export class ConversationChanged extends Error {}
 
 export async function openController({ workspace, settings, managed }: Options) {
   const { account, access, catalogue, source } = await modelSource(settings.profile, managed);
@@ -36,19 +38,32 @@ export async function openController({ workspace, settings, managed }: Options) 
     profileModel: settings.profileModel,
   };
 
-  function execute(input: string, key: OperationKey): CommandEvents {
+  function execute(input: string, key: OperationKey, expected: CommandState | null) {
     const result = commitCommand(db, {
       key,
       input,
-      execute: (state) => runCommand({ context, state, input, requestId: key }),
+      execute: (state) => {
+        if (
+          expected &&
+          (expected.conversationId !== state.conversationId ||
+            expected.mode !== state.mode ||
+            expected.modelId !== state.modelId)
+        ) {
+          throw new ConversationChanged(
+            "Conversation changed in another terminal. Review before submitting again.",
+          );
+        }
+        return runCommand({ context, state, input, requestId: key });
+      },
     });
-    if ("events" in result) return result.events;
-    return failedCommand(
+    if ("events" in result) return { events: result.events, state: result.state };
+    const events = failedCommand(
       key,
       result.kind === "conflict"
         ? "Request ID conflict. This key was used for different input."
         : "The seven-day retry window for this request expired.",
     );
+    return { events, state: expected };
   }
 
   function interrupt(exitCode: Parameters<typeof stopEvents>[1]): CommandEvents {
@@ -66,8 +81,9 @@ export async function openController({ workspace, settings, managed }: Options) 
   return {
     execute,
     interrupt,
-    status: () => commandStatus(context, readCommandState(db), Date.now()),
-    history: () => recentInputs(db, readCommandState(db).conversationId),
+    readState: () => readCommandState(db),
+    status: (state: CommandState) => commandStatus(context, state, Date.now()),
+    history: (state: CommandState) => recentInputs(db, state.conversationId),
     directory: dirname(db.filename),
     [Symbol.dispose]() {
       db.close();

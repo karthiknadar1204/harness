@@ -13,9 +13,10 @@ export async function start(cwd: string, managed: boolean): Promise<number> {
 
   const git = workspace.kind === "git" ? await getGitStatus(workspace) : null;
   using controller = await openController({ workspace, settings, managed });
-  const { profile, mode } = controller.status();
+  const state = controller.readState();
+  const { profile, mode } = controller.status(state);
   const header = renderProject({ workspace, git, profile, mode });
   const { runTerminal } = await import("./terminal/app.ts");
   process.stdout.write(header);
-  return await runTerminal(controller);
+  return await runTerminal(controller, state);
 }

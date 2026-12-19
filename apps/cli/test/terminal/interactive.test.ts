@@ -55,6 +55,64 @@ test("interactive commands share a conversation and restore the model on reopen"
   expect(statuses[1]?.conversation_id).not.toBe(initial?.conversation_id);
 });
 
+test("a second terminal cannot redirect a draft or old history to a new conversation", () => {
+  using terminal = terminalFixture();
+  const result = terminal.interactive(
+    terminal.repo,
+    [],
+    [
+      { send: "/mode plan\r" },
+      { expect: "Mode set to Plan." },
+      { send: "my draft" },
+      { expect: "my draft" },
+      { exec: "/new" },
+      { send: "\r" },
+      { expect: "Conversation changed" },
+      { expect: "my draft" },
+      { send: "\x03" },
+      { expect: "Cancelled." },
+      { send: "\x1b[A\x1b[A/status\r" },
+      { expect: "Conversation" },
+      ...exit,
+    ],
+  );
+  expect(result.code).toBe(0);
+  const saved = terminal.commands();
+  expect(saved.map(({ input }) => input)).toEqual([
+    "/mode plan",
+    "/new",
+    "/cancel",
+    "/status",
+    "/exit",
+  ]);
+  expect(saved[3]?.events[1]).toMatchObject({
+    mode: "ask",
+    conversationId: saved[1]?.conversation_id,
+  });
+});
+
+test("a change of mode in another terminal requires resubmitting the draft", () => {
+  using terminal = terminalFixture();
+  const result = terminal.interactive(
+    terminal.repo,
+    [],
+    [
+      { send: "my draft" },
+      { expect: "my draft" },
+      { exec: "/mode plan" },
+      { send: "\r" },
+      { expect: "Conversation changed" },
+      { expect: "Plan" },
+      { send: " revised\r" },
+      { expect: "Inference unavailable" },
+      ...exit,
+    ],
+  );
+  expect(result.code).toBe(0);
+  const saved = terminal.commands();
+  expect(saved.map(({ input }) => input)).toEqual(["/mode plan", "my draft revised", "/exit"]);
+});
+
 test("the model picker supports search, selection and dismissal", () => {
   using terminal = terminalFixture();
   const { repo, interactive } = terminal;

@@ -24,7 +24,8 @@ type Request = {
 };
 
 type Result =
-  { kind: "created" | "replay"; events: CommandEvents } | { kind: "expired" | "conflict" };
+  | { kind: "created" | "replay"; events: CommandEvents; state: CommandState }
+  | { kind: "expired" | "conflict" };
 
 type SavedInput = { input: string; fingerprint: string };
 type SavedResult = { checkpoint: string; events: string; digest: string };
@@ -84,9 +85,10 @@ function validatedEvents(key: OperationKey, value: unknown) {
   return events;
 }
 
-function verifyCommandResult({ checkpoint, events, digest }: SavedResult) {
+function savedState({ checkpoint, events, digest }: SavedResult) {
   if (fingerprint({ checkpoint, events }) !== digest)
     throw new Error("The saved command result has changed.");
+  return commandStateSchema.parse(JSON.parse(checkpoint));
 }
 
 export function readCommandModel(db: Database, conversationId: string) {
@@ -99,8 +101,7 @@ export function readCommandModel(db: Database, conversationId: string) {
     `)
     .get(conversationId);
   if (!row) return null;
-  verifyCommandResult(row);
-  const state = commandStateSchema.parse(JSON.parse(row.checkpoint));
+  const state = savedState(row);
   if (state.conversationId !== conversationId)
     throw new Error("The saved command state belongs to another conversation.");
   return state.modelId;
@@ -116,8 +117,11 @@ function existing(db: Database, key: OperationKey, input: string): Result | null
   if (!row) return null;
   if (Date.now() - row.createdAt >= retryWindowMs) return { kind: "expired" };
   if (readInput(row) !== input) return { kind: "conflict" };
-  verifyCommandResult(row);
-  return { kind: "replay", events: validatedEvents(key, JSON.parse(row.events)) };
+  return {
+    kind: "replay",
+    state: savedState(row),
+    events: validatedEvents(key, JSON.parse(row.events)),
+  };
 }
 
 export function commitCommand(db: Database, request: Request): Result {
@@ -151,7 +155,7 @@ export function commitCommand(db: Database, request: Request): Result {
         now,
       ],
     );
-    return { kind: "created", events };
+    return { kind: "created", state, events };
   });
 }
 

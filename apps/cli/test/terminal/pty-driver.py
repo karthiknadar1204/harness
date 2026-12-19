@@ -52,6 +52,14 @@ def drive(actions):
                 child.send_signal(signal.SIGWINCH)
             elif "signal" in action:
                 child.send_signal(signal.Signals[action["signal"]])
+            elif "exec" in action:
+                subprocess.run(
+                    [sys.argv[1], "exec", "--trust-root", os.getcwd(), action["exec"]],
+                    check=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    timeout=2,
+                )
             else:
                 raise ValueError(action)
         deadline = time.monotonic() + 3

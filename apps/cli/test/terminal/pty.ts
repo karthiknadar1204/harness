@@ -7,7 +7,11 @@ import { executable } from "./fixture.ts";
 
 const driver = join(import.meta.dir, "pty-driver.py");
 type Action =
-  { send: string } | { expect: string } | { columns: number } | { signal: "SIGTERM" | "SIGHUP" };
+  | { send: string }
+  | { expect: string }
+  | { columns: number }
+  | { signal: "SIGTERM" | "SIGHUP" }
+  | { exec: string };
 export const exit = [{ send: "/exit\r" }, { expect: "Goodbye." }];
 
 export function terminalFixture() {
