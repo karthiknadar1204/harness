@@ -6,7 +6,8 @@
   "exports": {
     "./account": "./src/account.ts",
     "./operations": "./src/operations.ts",
-    "./models": "./src/models.ts"
+    "./models": "./src/models.ts",
+    "./preferences": "./src/preferences.ts"
   },
   "scripts": {
     "lint": "biome check .",

@@ -7,7 +7,8 @@
     ".": "./src/client.ts",
     "./schema": "./src/schema/index.ts",
     "./migrations": "./src/migrations.ts",
-    "./operations": "./src/operations.ts"
+    "./operations": "./src/operations.ts",
+    "./model-preferences": "./src/model-preferences.ts"
   },
   "scripts": {
     "lint": "biome check .",

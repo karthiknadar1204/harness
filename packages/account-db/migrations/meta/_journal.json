@@ -15,6 +15,13 @@
       "when": 1797683861798,
       "tag": "0001_operation_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797689246586,
+      "tag": "0002_model_preferences",
+      "breakpoints": true
     }
   ]
 }
