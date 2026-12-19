@@ -249,7 +249,7 @@ test("a v2 preference survives disconnect and simultaneous retries record the sa
   const settings = { stateDir, scope: accountScope };
   const original = await openJournal({ ...settings, root });
   original.exec(
-    "DROP TABLE context_steps; DROP TABLE context_runs; DROP TABLE generation_events; DROP TABLE generations; DROP TABLE tool_decisions; DROP TABLE command_state; DROP TABLE command_runs; PRAGMA user_version = 2",
+    "DROP TABLE edit_results; DROP TABLE edit_actions; DROP TABLE context_steps; DROP TABLE context_runs; DROP TABLE generation_events; DROP TABLE generations; DROP TABLE tool_decisions; DROP TABLE command_state; DROP TABLE command_runs; PRAGMA user_version = 2",
   );
   const claim = reservePreference(original, preference);
   if (claim.kind !== "created") throw new Error(claim.kind);
@@ -260,7 +260,7 @@ test("a v2 preference survives disconnect and simultaneous retries record the sa
 
   const pending = await openAccountJournal(settings);
   expect(pending.filename).toBe(path);
-  expect(pending.query("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+  expect(pending.query("PRAGMA user_version").get()).toEqual({ user_version: 7 });
   expect(readPending(pending, accountScope, id)).toMatchObject({
     key: preference.key,
     intent: { modelId: preference.modelId },

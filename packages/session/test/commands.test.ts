@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CommandEvents, CommandState } from "@repo/contracts/events";
 import { modelIdSchema } from "@repo/contracts/models";
 import {
+  fingerprint,
   maxPromptLength,
   type OperationKey,
   operationKeySchema,
@@ -15,11 +16,14 @@ import { bundledCatalogue } from "@repo/models/catalogue";
 import {
   cancelOperation,
   commitCommand,
+  commitEditFile,
   listModelChanges,
   openAccountJournal,
   openJournal,
   readCommandState,
+  readEdit,
   recentInputs,
+  saveEdit,
   submitTurn,
   type TurnModels,
 } from "../src/index.ts";
@@ -81,6 +85,63 @@ const next = request("new", "/new", "new", () => ({
   mode: "ask",
   modelId: null,
 }));
+
+test("a v6 conversation upgrades with durable per-file checkpoints and no cross-conversation writes", async () => {
+  const settings = fixture();
+  const old = await openJournal(settings);
+  commitCommand(
+    old,
+    request("code", "/mode code", "mode", (state) => ({ ...state, mode: "code" })),
+  );
+  const state = readCommandState(old);
+  old.exec("DROP TABLE edit_results; DROP TABLE edit_actions; PRAGMA user_version=6");
+  old.close();
+  const db = await openJournal(settings);
+  const action = {
+    id: randomUUID(),
+    conversationId: state.conversationId,
+    workspace: fingerprint(settings.root),
+    undoOf: null,
+    files: ["a.ts", "b.ts"].map((path) => ({
+      path,
+      before: null,
+      after: path,
+      version: null,
+      mode: 0o600,
+      git: "directory",
+      rules: fingerprint([]),
+      original: fingerprint(null),
+      intended: fingerprint(path),
+    })),
+  };
+  try {
+    expect(readCommandState(db)).toEqual(state);
+    saveEdit(db, state, action);
+    expect(() => saveEdit(db, state, action)).toThrow();
+    commitEditFile(db, state, action, "a.ts", () =>
+      writeFileSync(join(settings.root, "a.ts"), "a.ts"),
+    );
+  } finally {
+    db.close();
+  }
+  using restored = await openJournal(settings);
+  expect(readEdit(restored, state.conversationId, null, "pending")).toEqual({
+    action,
+    completed: ["a.ts"],
+    undone: [],
+  });
+  expect(readEdit(restored, randomUUID(), action.id, "turn")).toBeNull();
+  commitCommand(restored, next);
+  expect(() =>
+    commitEditFile(restored, state, action, "b.ts", () =>
+      writeFileSync(join(settings.root, "b.ts"), "b.ts"),
+    ),
+  ).toThrow("conversation changed");
+  restored.run("UPDATE edit_actions SET digest=?", [fingerprint("changed")]);
+  expect(() => readEdit(restored, state.conversationId, action.id, "turn")).toThrow(
+    "checkpoint changed",
+  );
+});
 
 test("reopening restores the current checkpoint, and replay returns old events without applying an old checkpoint", async () => {
   const settings = fixture();

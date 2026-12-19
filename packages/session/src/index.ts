@@ -1,3 +1,11 @@
+export {
+  type Checkpoint,
+  commitEditFile,
+  type EditAction,
+  type EditFile,
+  readEdit,
+  saveEdit,
+} from "./checkpoints.ts";
 export { commitCommand, readCommandState, recentInputs } from "./commands.ts";
 export {
   approvePlan,
