@@ -114,3 +114,20 @@ test("invalid profile settings never block help or version", () => {
   expect(startup.code).toBe(1);
   expect(startup.text).toContain("settings.json");
 });
+
+test("interactive queue confirms the repository root before reading a local Ask prompt", () => {
+  const { home, repo, nested, state, launch } = fixture();
+  const args = ["queue", "--cwd", nested, "--request-id", "interactive"];
+  const declined = launch(home, args, "n");
+  expect(declined.code).toBe(1);
+  expect(declined.text).not.toContain("Ask prompt");
+  expect(existsSync(state)).toBe(false);
+
+  const accepted = launch(home, args, "yes\nExplain the checkout");
+  expect(accepted.code).toBe(0);
+  expect(accepted.text).toContain(`Directory  ${repo}`);
+  expect(accepted.text).toContain("Trust this directory");
+  expect(accepted.text).toContain("Ask prompt");
+  expect(accepted.text).toContain('"requestId":"interactive"');
+  expect(accepted.text).toContain('"status":"claimed"');
+});

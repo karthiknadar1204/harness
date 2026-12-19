@@ -13,7 +13,17 @@ Show the current project and Git status after confirming the directory.
   login                  Sign in through a browser
   whoami                 Check the current CLI account
   logout                 Revoke the current CLI session
+  queue                  Save an Ask prompt locally without calling a model
 
+Queue options
+  --request-id <key>     Reuse a request key when retrying the same input
+  --conversation <uuid>  Submit to an existing conversation
+  --account              Scope the local entry to the verified account
+  --trust-root <path>    Require this exact canonical project root for piped input
+
+Read the queue prompt from standard input. Scripts receive a JSON receipt.
+
+Options
   -c, --cwd <directory>  Start in a particular directory
   -h, --help             Show this help
   -v, --version          Show the installed version

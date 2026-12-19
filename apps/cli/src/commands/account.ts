@@ -1,8 +1,8 @@
 import type { Account } from "@repo/contracts/account";
 import type { AccountAction } from "../args.ts";
-import { accountOrigin, currentAccount, revokeSession } from "../auth/api.ts";
-import { credentials } from "../auth/credentials.ts";
+import { currentAccount, revokeSession } from "../auth/api.ts";
 import { authorizeDevice } from "../auth/device.ts";
+import { profileSession } from "../auth/session.ts";
 import { printable } from "../render.ts";
 import { loadSettings } from "../settings.ts";
 
@@ -12,12 +12,11 @@ function showAccount(account: Account) {
 }
 
 export async function runAccountCommand(action: AccountAction): Promise<number> {
-  const origin = accountOrigin(process.env.HARNESS_URL ?? "http://localhost:3000");
   const { profile } = await loadSettings();
-  const store = credentials(origin, profile);
-  const token = await store.read();
+  const { origin, store, lookup } = profileSession(profile);
 
   if (action === "logout") {
+    const token = await store.read();
     if (!token) {
       process.stdout.write("Already signed out.\n");
       return 0;
@@ -31,15 +30,9 @@ export async function runAccountCommand(action: AccountAction): Promise<number> 
     return 0;
   }
 
-  if (token) {
-    const account = await currentAccount(origin, token);
-    if (account) return showAccount(account);
-    await store.remove();
-    if (action === "whoami") {
-      throw new Error("The CLI session expired or was revoked. Run harness login.");
-    }
-  }
-  if (action === "whoami") throw new Error("Not signed in. Run harness login.");
+  const session = await lookup();
+  if (session.account) return showAccount(session.account);
+  if (action === "whoami") throw new Error(session.error);
 
   const issued = await authorizeDevice(origin);
   try {

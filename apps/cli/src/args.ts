@@ -2,13 +2,57 @@ import { parseArgs } from "node:util";
 
 export type AccountAction = "login" | "whoami" | "logout";
 
+export type QueueCommand = {
+  kind: "queue";
+  cwd: string;
+  trustRoot: string | undefined;
+  requestId: string | undefined;
+  conversationId: string | null;
+  account: boolean;
+};
+
 export type Command =
+  | QueueCommand
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "account"; action: AccountAction }
   | { kind: "start"; cwd: string };
 
+function parseQueue(args: string[]): Command {
+  const { values, positionals, tokens } = parseArgs({
+    args,
+    tokens: true,
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h" },
+      cwd: { type: "string", short: "c" },
+      "trust-root": { type: "string" },
+      "request-id": { type: "string" },
+      conversation: { type: "string" },
+      account: { type: "boolean" },
+    },
+  });
+  if (values.help) return { kind: "help" };
+  if (positionals.length) throw new Error("Read the queue prompt from standard input.");
+  const options = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== "option") continue;
+    if (options.has(token.name)) throw new Error(`Duplicate option --${token.name}.`);
+    options.add(token.name);
+  }
+  if (values.cwd === "") throw new Error("--cwd requires a directory.");
+  return {
+    kind: "queue",
+    cwd: values.cwd ?? process.cwd(),
+    trustRoot: values["trust-root"],
+    requestId: values["request-id"],
+    conversationId: values.conversation ?? null,
+    account: values.account ?? false,
+  };
+}
+
 export function parseCommand(args: string[]): Command {
+  if (args[0] === "queue") return parseQueue(args.slice(1));
   const { values, positionals } = parseArgs({
     args,
     strict: true,
