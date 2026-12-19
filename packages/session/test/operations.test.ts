@@ -268,3 +268,35 @@ test("model calls and tool actions hold stable IDs across parent retries and req
   expect(startStep(db, second, first.receipt.id, leaseMs)).toBeNull();
   expect(finishAttempt(db, second, success)).toBe(true);
 });
+
+test("independent processes cannot append two live turns to the same conversation", async () => {
+  const settings = fixture();
+  using db = await openJournal(settings);
+  const { conversationId, receipt } = submit(db);
+  expect(cancelOperation(db, receipt.id)).toBe(true);
+  const requests = ["left", "right"].map(async (requestId) => {
+    const request = { key: requestId, intent: { ...intent, conversationId } };
+    const script = `
+      import {openJournal,submitTurn} from "./src/index.ts";
+      const db = await openJournal(${JSON.stringify(settings)});
+      console.log(submitTurn(db,${JSON.stringify(request)}).kind);
+      db.close();
+    `;
+    const child = Bun.spawn([process.execPath, "-e", script], {
+      cwd: join(import.meta.dir, ".."),
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 8_000,
+    });
+    const [exit, output, error] = await Promise.all([
+      child.exited,
+      child.stdout.text(),
+      child.stderr.text(),
+    ]);
+    expect(error).toBe("");
+    expect(exit).toBe(0);
+    return output.trim();
+  });
+  expect((await Promise.all(requests)).sort()).toEqual(["busy", "created"]);
+  expect(db.query("SELECT count(*) AS n FROM turns").get()).toEqual({ n: 2 });
+}, 12_000);

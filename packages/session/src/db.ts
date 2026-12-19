@@ -11,14 +11,18 @@ type JournalOptions = { stateDir: string; root: string; scope: JournalScope };
 
 const busyTimeoutMs = 5000;
 
-async function checkFile(path: string) {
+async function privateFile(path: string) {
   const file = await lstat(path);
-  if (
-    !file.isFile() ||
-    file.nlink !== 1 ||
-    file.uid !== process.getuid?.() ||
-    (file.mode & 0o077) !== 0
-  ) {
+  return (
+    file.isFile() &&
+    file.nlink === 1 &&
+    file.uid === process.getuid?.() &&
+    (file.mode & 0o077) === 0
+  );
+}
+
+async function checkFile(path: string) {
+  if (!(await privateFile(path))) {
     throw new Error("The journal must be a private file owned by the current user.");
   }
 }
@@ -43,7 +47,11 @@ async function journalFile(stateDir: string, root: string, digest: string) {
   }
   for (const suffix of ["-journal", "-wal", "-shm"]) {
     try {
-      await checkFile(path + suffix);
+      const sidecar = path + suffix;
+      if (!(await privateFile(sidecar))) {
+        await Bun.sleep(10);
+        await checkFile(sidecar);
+      }
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
@@ -51,17 +59,19 @@ async function journalFile(stateDir: string, root: string, digest: string) {
   return path;
 }
 
-async function enableWal(db: Database) {
+async function connect(path: string) {
   const deadline = performance.now() + busyTimeoutMs;
   while (true) {
+    const db = new Database(path, { strict: true, readwrite: true, create: false });
     try {
-      using statement = db.prepare<{ journal_mode: string }, []>("PRAGMA journal_mode = WAL");
-      const row = statement.get();
+      db.exec("PRAGMA busy_timeout = 0");
+      const row = db.query<{ journal_mode: string }, []>("PRAGMA journal_mode = WAL").all()[0];
       if (row?.journal_mode !== "wal") throw new Error("SQLite WAL is unavailable.");
-      return;
+      return db;
     } catch (error) {
+      db.close();
       if (
-        !(error instanceof SQLiteError && error.code === "SQLITE_BUSY") ||
+        !(error instanceof SQLiteError && error.code?.startsWith("SQLITE_BUSY")) ||
         performance.now() >= deadline
       ) {
         throw error;
@@ -95,11 +105,11 @@ export async function openJournal({ stateDir, root, scope }: JournalOptions): Pr
   const parsed = journalScopeSchema.parse(scope);
   const digest = fingerprint(parsed);
   const path = await journalFile(stateDir, root, digest);
-  const db = new Database(path, { strict: true, readwrite: true, create: false });
+  const db = await connect(path);
   try {
-    db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}; PRAGMA foreign_keys = ON`);
-    await enableWal(db);
-    db.exec("PRAGMA synchronous = FULL");
+    db.exec(
+      `PRAGMA busy_timeout = ${busyTimeoutMs}; PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL`,
+    );
     immediate(db, () => {
       migrate(db, digest, parsed.kind);
       markExpired(db);
