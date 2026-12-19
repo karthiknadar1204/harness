@@ -5,19 +5,21 @@ import { join } from "node:path";
 import { compareCheck, overall } from "../src/verdict.ts";
 
 const path = "case.test.ts";
-function run(body: string) {
+async function run(body: string) {
   const cwd = mkdtempSync(join(tmpdir(), "harness-verdict-"));
   try {
     writeFileSync(join(cwd, path), `import {test,expect} from "bun:test";\n${body}`);
-    const result = Bun.spawnSync([process.execPath, "test", "./case.test.ts"], {
+    const child = Bun.spawn([process.execPath, "test", "./case.test.ts"], {
       cwd,
       env: { NO_COLOR: "1" },
       stdin: "ignore",
-      stdout: "pipe",
+      stdout: "ignore",
       stderr: "pipe",
       timeout: 5000,
     });
-    return { kind: "completed", exitCode: result.exitCode, stderr: result.stderr.toString() };
+    const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()]);
+    expect(child.signalCode, stderr).toBeNull();
+    return { kind: "completed", exitCode, stderr };
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -25,28 +27,30 @@ function run(body: string) {
 
 const passing = 'test("price",()=>expect(5).toBe(5));\n';
 const failing = 'test("price",()=>expect(4).toBe(5));\n';
-test("Bun checks separate fixed, unchanged and newly failing assertions", () => {
-  const good = run(passing);
-  const bad = run(failing);
-  expect(compareCheck(path, good, good).verdict).toBe("passed");
+test("Bun checks separate fixed, unchanged and newly failing assertions", async () => {
+  const good = await run(passing);
+  const bad = await run(failing);
+  expect(compareCheck(path, good, good).verdict, JSON.stringify(good)).toBe("passed");
   expect(compareCheck(path, bad, good).verdict).toBe("fixed");
   expect(compareCheck(path, bad, bad).verdict).toBe("pre-existing");
   const result = compareCheck(path, good, bad);
   expect(result.verdict).toBe("regressed");
   expect(result.failures[0]?.diagnostic).toContain("Expected: 5");
-  expect(compareCheck(path, bad, run(failing.replace("(4)", "(3)"))).verdict).toBe("regressed");
-  expect(compareCheck(path, good, run('throw Error("missing module");')).verdict).toBe("regressed");
+  const changed = await run(failing.replace("(4)", "(3)"));
+  const missing = await run('throw Error("missing module");');
+  expect(compareCheck(path, bad, changed).verdict).toBe("regressed");
+  expect(compareCheck(path, good, missing).verdict).toBe("regressed");
 });
 
-test("a substituted or omitted test, a skip, or an early successful exit cannot prove a fix", () => {
-  const bad = run(failing);
-  expect(compareCheck(path, bad, run(passing.replace("price", "other"))).verdict).toBe(
-    "unverified",
-  );
-  expect(compareCheck(path, bad, run("process.exit(0);")).verdict).toBe("unverified");
-  expect(compareCheck(path, bad, run(passing.replace("test(", "test.skip("))).verdict).toBe(
-    "skipped",
-  );
+test("a substituted or omitted test, a skip, or an early successful exit cannot prove a fix", async () => {
+  const bad = await run(failing);
+  expect(compareCheck(path, bad, bad).verdict, JSON.stringify(bad)).toBe("pre-existing");
+  const renamed = await run(passing.replace("price", "other"));
+  const early = await run("process.exit(0);");
+  const skipped = await run(passing.replace("test(", "test.skip("));
+  expect(compareCheck(path, bad, renamed).verdict).toBe("unverified");
+  expect(compareCheck(path, bad, early).verdict).toBe("unverified");
+  expect(compareCheck(path, bad, skipped).verdict, JSON.stringify(skipped)).toBe("skipped");
   expect(overall(["passed", "fixed", "skipped"])).toBe("skipped");
   expect(overall(["unverified", "fixed", "regressed"])).toBe("regressed");
 });

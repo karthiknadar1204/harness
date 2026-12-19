@@ -38,6 +38,8 @@ jobs:
         if: runner.os == 'Linux'
         run: HARNESS_REQUIRE_SANDBOX=1 bun test ./packages/workspace/test/sandbox.test.ts
       - run: bun run check
+        env:
+          TURBO_CONCURRENCY: "100%"
 
   account:
     runs-on: ubuntu-latest
