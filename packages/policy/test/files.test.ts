@@ -175,3 +175,87 @@ test("unreadable or unsafe ignore files block the action", () => {
   symlinkSync("missing", join(tree.root, ".ignore"));
   expect(() => checkFile(tree.root, "test", [])).toThrow();
 });
+
+test("ignore negation requires both case-sensitive and case-insensitive matches", () => {
+  using tree = worktree();
+  const { root } = tree;
+  writeFileSync(join(root, ".gitignore"), "*.txt\n!PUBLIC.txt\n*.TEST\n");
+  expect(() => checkFile(root, "public.txt", [])).toThrow("ignored");
+  expect(() => checkFile(root, "PUBLIC.txt", [])).not.toThrow();
+  expect(() => checkFile(root, "private.test", [])).toThrow("ignored");
+});
+
+test("Git excludes apply below project ignore rules and participate in approval versions", () => {
+  using tree = worktree();
+  const { root } = tree;
+  mkdirSync(join(root, ".git"));
+  const original = checkFile(root, "index.ts", []);
+  mkdirSync(join(root, ".git/info"));
+  expect(checkFile(root, "index.ts", [])).toBe(original);
+  writeFileSync(join(root, ".git/info/exclude"), "*.local-only\n/hidden.txt\n");
+  expect(checkFile(root, "index.ts", [])).not.toBe(original);
+  expect(() => checkFile(root, "hidden.txt", [])).toThrow("ignored");
+  writeFileSync(join(root, ".gitignore"), "!visible.local-only\n");
+  expect(() => checkFile(root, "private.local-only", [])).toThrow("ignored");
+  expect(() => checkFile(root, "visible.local-only", [])).not.toThrow();
+  writeFileSync(join(root, ".git/info/exclude"), "x".repeat(65537));
+  expect(() => checkFile(root, "index.ts", [])).toThrow();
+});
+
+test("linked repositories protect both worktree and common metadata directories", () => {
+  using tree = worktree();
+  const { root } = tree;
+  mkdirSync(join(root, "work"));
+  mkdirSync(join(root, "shared/info"), { recursive: true });
+  writeFileSync(join(root, ".git"), "gitdir: work\n");
+  writeFileSync(join(root, "work/HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(join(root, "work/commondir"), "../shared\n");
+  writeFileSync(join(root, "shared/HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(join(root, "shared/info/exclude"), "hidden.txt\n");
+  expect(() => checkFile(root, "work/HEAD", [])).toThrow();
+  expect(() => checkFile(root, "shared/config", [])).toThrow();
+  expect(() => checkFile(root, "hidden.txt", [])).toThrow("ignored");
+  expect(() => checkFile(root, "visible.txt", [])).not.toThrow();
+  writeFileSync(join(root, "work/commondir"), "../..\n");
+  expect(() => checkFile(root, "visible.txt", [])).not.toThrow();
+  expect(() => checkFile(root, "work/HEAD", [])).toThrow();
+  writeFileSync(join(root, ".git"), "gitdir: missing\n");
+  expect(() => checkFile(root, "visible.txt", [])).toThrow();
+  writeFileSync(join(root, ".git"), "invalid\n");
+  expect(() => checkFile(root, "visible.txt", [])).toThrow();
+});
+
+test("Git metadata symlinks cannot supply ignore rules", () => {
+  for (const name of [".git", ".git/info", ".git/info/exclude"]) {
+    using tree = worktree();
+    const { root } = tree;
+    mkdirSync(join(root, name, ".."), { recursive: true });
+    symlinkSync("missing", join(root, name));
+    expect(() => checkFile(root, "index.ts", [])).toThrow();
+  }
+});
+
+test("blank lines in a multiline credential do not expand into repeated markers", () => {
+  const blank = "\n".repeat(4096);
+  for (const start of ['password = "', "secret: |", "credentials:"]) {
+    const result = filterSecrets(start + blank);
+    expect(result).toBe(`[REDACTED]${blank}`);
+  }
+});
+
+test("external Git metadata is never followed while workspace ignore files still apply", () => {
+  using tree = worktree();
+  using external = worktree();
+  const { root } = tree;
+  writeFileSync(join(root, ".git"), `gitdir: ${external.root}\n`);
+  mkdirSync(join(external.root, "info"));
+  writeFileSync(join(external.root, "info/exclude"), "*.ts\n");
+  writeFileSync(join(root, ".gitignore"), "hidden-data.log\n");
+  writeFileSync(join(root, ".ignore"), "internal.txt\n");
+  const version = checkFile(root, "main.ts", []);
+  writeFileSync(join(external.root, "info/exclude"), "x".repeat(65537));
+  expect(checkFile(root, "main.ts", [])).toBe(version);
+  expect(() => checkFile(root, "hidden-data.log", [])).toThrow("ignored");
+  expect(() => checkFile(root, "internal.txt", [])).toThrow("ignored");
+  expect(() => checkFile(root, ".git", [])).toThrow();
+});

@@ -25,13 +25,14 @@ export function filterSecrets(text: string) {
   return clean
     .split("\n")
     .map((line) => {
+      if (!line.trim()) return line;
       if (quote) {
         if (closesQuote(line, quote)) quote = "";
         return redacted;
       }
       const indent = line.length - line.trimStart().length;
-      if (blockIndent !== null && (!line.trim() || indent > blockIndent)) {
-        if (line.trim()) nextValue = false;
+      if (blockIndent !== null && indent > blockIndent) {
+        nextValue = false;
         return redacted;
       }
       blockIndent = null;
