@@ -1,4 +1,10 @@
 export { discoverWorkspace } from "./discover.ts";
 export { getGitStatus } from "./git.ts";
 export { outsideWorkspace, registerWorkspace } from "./identity.ts";
+export {
+  createWorkspaceFile,
+  inspectNewFile,
+  readWorkspaceFile,
+  workspaceIdentity,
+} from "./paths.ts";
 export type { GitStatus, Workspace } from "./types.ts";
