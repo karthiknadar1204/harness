@@ -3,16 +3,24 @@ import type { Auth } from "@repo/auth";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { accountRoutes } from "./routes/account.ts";
+import { generationRoutes } from "./routes/generations.ts";
 import { modelPreferenceRoutes } from "./routes/model-preferences.ts";
 import { modelRoutes } from "./routes/models.ts";
 import { operationRoutes } from "./routes/operations.ts";
 import { createModelDirectory, type ModelOptions } from "./services/models.ts";
+import type { GenerationConfig } from "./services/quota.ts";
 
-type AppOptions = { auth: Auth; db: AccountDatabase; models?: ModelOptions };
+type AppOptions = {
+  auth: Auth;
+  db: AccountDatabase;
+  models?: ModelOptions;
+  generation?: GenerationConfig | null;
+};
 
 export function createApp({
   auth,
   db,
+  generation = null,
   models = { catalogue: "bundled", accounts: new Map(), allowedModels: null },
 }: AppOptions) {
   const app = new Hono();
@@ -21,7 +29,7 @@ export function createApp({
   app.get("/ready", async (c) => {
     try {
       await db.$client.query(
-        "SELECT 1 FROM device_code, operations, operation_attempts, model_preferences LIMIT 0",
+        "SELECT 1 FROM device_code, operations, operation_attempts, model_preferences, generations, generation_charges LIMIT 0",
       );
       return c.json({ status: "ready" });
     } catch {
@@ -39,5 +47,6 @@ export function createApp({
   const directory = createModelDirectory(models);
   app.route("/v1", modelRoutes(auth, directory));
   app.route("/v1", modelPreferenceRoutes(auth, db, directory));
+  app.route("/v1", generationRoutes(auth, db, directory, generation));
   return app;
 }

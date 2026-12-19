@@ -11,12 +11,18 @@ if (
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  experimental: { proxyTimeout: 120_000 },
   logging: {
     incomingRequests: { ignore: [/^\/(?:api\/auth|device|login)\b/] },
   },
   async rewrites() {
     return [
       { source: "/api/:path*", destination: `${api.origin}/api/:path*` },
+      {
+        source: "/v1/generations/:path*",
+        destination: `${api.origin}/v1/generations/:path*`,
+      },
+      { source: "/v1/usage", destination: `${api.origin}/v1/usage` },
       { source: "/v1/models", destination: `${api.origin}/v1/models` },
       {
         source: "/v1/model-preferences",

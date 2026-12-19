@@ -1,11 +1,13 @@
 import { createApp } from "./app.ts";
 import { auth, db, env } from "./auth.ts";
+import { generationOptions } from "./env.ts";
 import { listen } from "./listen.ts";
 
 const server = listen(
   createApp({
     auth,
     db,
+    generation: generationOptions(env),
     models: {
       catalogue: "gateway",
       accounts: new Map(),

@@ -129,7 +129,16 @@ export function createModelDirectory(options: ModelOptions) {
     };
   }
 
-  return { list, preparePreference };
+  async function generationModel(userId: string, modelId: ModelId, mode: "ask" | "plan" | "code") {
+    const { catalogue } = await feed();
+    const model = catalogue.models.find((item) => item.id === modelId);
+    if (!model) return null;
+    const policy = modelPolicy(modelId, options.accounts.get(userId), allowed);
+    const { status } = resolveAvailability({ model, mode, policy, now: Date.now() });
+    return status === "restricted" || status === "unavailable" ? null : model;
+  }
+
+  return { list, preparePreference, generationModel };
 }
 
 export type ModelDirectory = ReturnType<typeof createModelDirectory>;

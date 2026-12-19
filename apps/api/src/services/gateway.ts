@@ -1,0 +1,160 @@
+import { createGateway, GatewayError } from "@ai-sdk/gateway";
+import type { GenerationRequest, Usage } from "@repo/contracts/generations";
+import { usageSchema } from "@repo/contracts/generations";
+import { type LanguageModelUsage, streamText, wrapLanguageModel } from "ai";
+import { z } from "zod";
+
+export const managedModel = "openai/gpt-5-mini";
+export const managedProvider = "azure";
+
+const metadataSchema = z.object({
+  generationId: z.string().optional(),
+  cost: z.unknown().optional(),
+});
+const idSchema = z.string().regex(/^gen[_-][a-zA-Z0-9_-]{1,250}$/);
+const decimalFormat = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumFractionDigits: 18,
+});
+
+function dollarAmount(raw: unknown) {
+  const amount =
+    typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? decimalFormat.format(raw) : raw;
+  const parsed = usageSchema.shape.costUsd.safeParse(amount);
+  return parsed.success ? parsed.data : null;
+}
+
+function metering(usage: LanguageModelUsage, cost: unknown): Usage {
+  return usageSchema.parse({
+    inputTokens: usage.inputTokens ?? null,
+    outputTokens: usage.outputTokens ?? null,
+    cacheReadTokens: usage.inputTokenDetails.cacheReadTokens ?? null,
+    cacheWriteTokens: usage.inputTokenDetails.cacheWriteTokens ?? null,
+    reasoningTokens: usage.outputTokenDetails.reasoningTokens ?? null,
+    costUsd: dollarAmount(cost),
+  });
+}
+
+export function managedGateway(apiKey: string) {
+  const send = Object.assign(
+    (url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+      fetch(url, {
+        ...init,
+        redirect: "error",
+        signal: init?.signal ?? AbortSignal.timeout(5_000),
+      }),
+    { preconnect: fetch.preconnect },
+  );
+  return createGateway({ apiKey, fetch: send });
+}
+export type ManagedGateway = ReturnType<typeof managedGateway>;
+
+type GatewayCall = {
+  gateway: ManagedGateway;
+  request: GenerationRequest;
+  signal: AbortSignal;
+  identify: (id: string) => Promise<void>;
+  text: (value: string) => void;
+};
+
+export async function streamGateway({ gateway, request, signal, identify, text }: GatewayCall) {
+  let id: string | null = null;
+  let cost: unknown;
+  async function remember(candidate: unknown) {
+    const generation = idSchema.safeParse(candidate);
+    if (!generation.success || id === generation.data) return;
+    if (id) throw new Error("Gateway generation changed.");
+    await identify(generation.data);
+    id = generation.data;
+  }
+  const model = wrapLanguageModel({
+    model: gateway(request.modelId),
+    middleware: {
+      async wrapStream({ doStream }) {
+        let response: Awaited<ReturnType<typeof doStream>>;
+        try {
+          response = await doStream();
+        } catch (error) {
+          if (GatewayError.isInstance(error)) await remember(error.generationId);
+          throw error;
+        }
+        type Part = typeof response.stream extends ReadableStream<infer Item> ? Item : never;
+        const tracker = new TransformStream<Part, Part>({
+          async transform(chunk, controller) {
+            const metadata = metadataSchema.safeParse(
+              chunk.type === "error"
+                ? chunk.error
+                : "providerMetadata" in chunk
+                  ? chunk.providerMetadata?.gateway
+                  : undefined,
+            );
+            if (metadata.success && metadata.data.cost !== undefined) cost = metadata.data.cost;
+            const candidate =
+              metadata.data?.generationId ??
+              (chunk.type === "response-metadata" ? chunk.id : undefined);
+            if (candidate) await remember(candidate);
+            if (chunk.type === "error") throw new Error("Gateway reported an error.");
+            controller.enqueue(chunk);
+          },
+        });
+        return { ...response, stream: response.stream.pipeThrough(tracker) };
+      },
+    },
+  });
+  const instructions = request.messages
+    .filter((m) => m.role === "system")
+    .map((m) => m.content)
+    .join("\n\n");
+  const result = streamText({
+    model,
+    ...(instructions ? { instructions } : {}),
+    messages: request.messages
+      .filter((m) => m.role !== "system")
+      .map((m) =>
+        m.role === "assistant"
+          ? { role: "assistant", content: m.content }
+          : { role: "user", content: m.content },
+      ),
+    maxRetries: 0,
+    streamRetries: 0,
+    maxOutputTokens: request.maxOutputTokens,
+    providerOptions: {
+      gateway: { order: [managedProvider], only: [managedProvider] },
+      openai: { reasoningEffort: "minimal", store: false },
+    },
+    abortSignal: signal,
+    onError: () => undefined,
+  });
+  for await (const event of result.fullStream) {
+    if (event.type === "error" || event.type === "abort")
+      throw new Error("Gateway stream interrupted.");
+    if (event.type === "text-delta" && event.text) text(event.text);
+    if (event.type === "finish") {
+      if (event.finishReason !== "length" && event.finishReason !== "stop")
+        throw new Error("Unexpected completion.");
+      return {
+        reason: event.finishReason,
+        usage: metering(event.totalUsage, id ? cost : null),
+      } as const;
+    }
+  }
+  throw new Error("Incomplete generation.");
+}
+
+export async function gatewayUsage(gateway: ManagedGateway, generationId: string) {
+  const info = await gateway.getGenerationInfo({ id: generationId });
+  if (
+    info.id !== generationId ||
+    info.model !== managedModel ||
+    info.providerName.toLowerCase() !== managedProvider
+  )
+    return null;
+  return usageSchema.parse({
+    inputTokens: info.promptTokens,
+    outputTokens: info.completionTokens,
+    reasoningTokens: info.reasoningTokens,
+    cacheReadTokens: info.cachedTokens,
+    cacheWriteTokens: info.cacheCreationTokens,
+    costUsd: dollarAmount(info.gatewayCost ?? info.totalCost),
+  });
+}
