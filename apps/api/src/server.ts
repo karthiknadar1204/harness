@@ -20,6 +20,7 @@ const server = listen(
 async function shutdown() {
   await server.stop();
   await db.$client.end();
+  process.exit(0);
 }
 
 process.once("SIGINT", shutdown);
