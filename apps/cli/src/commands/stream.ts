@@ -1,3 +1,4 @@
+import { generationEventSchema } from "@repo/contracts/generations";
 import type { ExecCommand } from "../args.ts";
 import { generationError } from "../render/command.ts";
 import { printable } from "../render.ts";
@@ -27,7 +28,10 @@ export async function streamOutput(controller: Controller, command: ExecCommand,
       if (event.type === "error") exitCode = event.code === "unavailable" ? 3 : 1;
       if (stopped === 141) continue;
       if (command.json) {
-        await Bun.write(Bun.stdout, `${JSON.stringify({ version: 1, ...event })}\n`);
+        await Bun.write(
+          Bun.stdout,
+          `${JSON.stringify({ version: 1, ...generationEventSchema.parse(event) })}\n`,
+        );
         continue;
       }
       if (event.type === "text") {

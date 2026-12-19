@@ -134,6 +134,9 @@ test("context steps share one parent, replay one verified answer and keep provid
       parent: { turn: run.turn, position },
     });
     if (step.kind !== "created") throw new Error(step.kind);
+    expect(
+      beginGeneration(db, { ...input, key: callId, request: { ...input.request, callId } }).kind,
+    ).toBe("conflict");
     appendGeneration(db, step.lease, { type: "start", seq: 1, callId });
     appendGeneration(db, step.lease, { type: "finish", seq: 2, callId, reason: "stop", usage });
     recordContextStep(db, run.turn, position, {

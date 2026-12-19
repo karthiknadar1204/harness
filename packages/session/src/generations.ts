@@ -86,6 +86,13 @@ export function beginGeneration(db: Database, input: GenerationInput) {
     modelId,
     connection,
     destination,
+    ...(input.parent
+      ? {
+          contextTurn: input.parent.turn.id,
+          position: input.parent.position,
+          messages: request.messages,
+        }
+      : {}),
     mode,
     purpose: request.purpose,
     maxOutputTokens: request.maxOutputTokens,

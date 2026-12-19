@@ -99,28 +99,28 @@ export function recordContextStep(
   );
   if (!saved.changes) throw new Error("Context turn expired.");
 }
+function completion(
+  db: Database,
+  turn: Attempt,
+  event: Extract<ContextResult["events"][number], { type: "finish" | "error" }>,
+) {
+  if (event.type === "finish") return { status: "succeeded", resultId: event.callId } as const;
+  if (event.code === "cancelled") return { status: "cancelled" } as const;
+  const pending = db
+    .query(
+      "SELECT 1 FROM generations g JOIN operations step ON step.id=g.step_operation WHERE g.turn_operation=? AND step.status='uncertain'",
+    )
+    .get(turn.id);
+  return pending ? ({ status: "uncertain" } as const) : ({ status: "failed" } as const);
+}
+
 export function finishContext(db: Database, turn: Attempt, result: ContextResult) {
   const parsed = resultSchema.parse(result);
   const event = parsed.events.at(-1);
   if (!event || !(event.type === "finish" || event.type === "error"))
     throw new Error("Missing context completion.");
-  const status =
-    event.type === "finish"
-      ? ({ status: "succeeded", resultId: event.callId } as const)
-      : ({
-          status:
-            event.code === "cancelled"
-              ? "cancelled"
-              : event.code === "uncertain" &&
-                  db
-                    .query(
-                      "SELECT 1 FROM generations g JOIN operations step ON step.id=g.step_operation WHERE g.turn_operation=? AND step.status='uncertain'",
-                    )
-                    .get(turn.id)
-                ? "uncertain"
-                : "failed",
-        } as const);
   immediate(db, () => {
+    const status = completion(db, turn, event);
     if (!finishAttempt(db, turn, status)) throw new Error("Lost context claim.");
     db.run("UPDATE context_runs SET result=?,result_digest=? WHERE operation_id=?", [
       JSON.stringify(parsed),
