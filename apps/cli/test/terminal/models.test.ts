@@ -135,7 +135,7 @@ test("catalogue and queue model flags are command-specific and reject duplicate 
     ["queue", "--model", "foo/bar", "--model", "foo/bar"],
     ["--refresh"],
     ["--json"],
-    ["--model", "foo/bar"],
+    ["--model", "foo/bar", "--model", "foo/bar"],
   ]) {
     const result = run(args);
     expect(result.exitCode).toBe(2);
