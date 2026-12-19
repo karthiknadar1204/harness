@@ -1,0 +1,133 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import { join } from "node:path";
+import { discoverWorkspace, type GitStatus, getGitStatus } from "../src/index.ts";
+
+const directories: string[] = [];
+
+function tempDirectory() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "harness workspace ")));
+  directories.push(root);
+  return root;
+}
+
+afterEach(() => {
+  for (const directory of directories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function git(cwd: string, ...args: string[]) {
+  const result = Bun.spawnSync(
+    ["git", "-c", "user.name=Harness", "-c", "user.email=test@example.com", ...args],
+    {
+      cwd,
+      env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull },
+    },
+  );
+  if (!result.success) throw new Error(result.stderr.toString());
+  return result.stdout.toString().trimEnd();
+}
+
+function repository() {
+  const root = tempDirectory();
+  git(root, "init", "-b", "main");
+  return root;
+}
+
+test("keeps a plain directory bounded to the requested folder", async () => {
+  const cwd = join(tempDirectory(), "project");
+  mkdirSync(cwd);
+  expect(await discoverWorkspace(cwd)).toEqual({ kind: "directory", cwd, root: cwd });
+});
+
+test("resolves a symlink and chooses the nearest checkout", async () => {
+  const outer = repository();
+  const root = join(outer, "nested");
+  git(outer, "init", root);
+  const cwd = join(root, "src");
+  mkdirSync(cwd);
+  const link = join(outer, "alias");
+  symlinkSync(cwd, link);
+  expect(await discoverWorkspace(link)).toEqual({ kind: "git", cwd, root });
+});
+
+test("rejects empty, missing and non-directory paths", async () => {
+  const path = join(tempDirectory(), "file");
+  await expect(discoverWorkspace("")).rejects.toThrow();
+  await expect(discoverWorkspace(path)).rejects.toThrow(path);
+  writeFileSync(path, "");
+  await expect(discoverWorkspace(path)).rejects.toThrow(path);
+});
+
+test("a broken gitdir pointer cannot expand access to a parent repository", async () => {
+  const cwd = join(repository(), "nested");
+  mkdirSync(cwd);
+  const marker = join(cwd, ".git");
+  writeFileSync(marker, "invalid");
+  await expect(discoverWorkspace(cwd)).rejects.toThrow(marker);
+  writeFileSync(marker, "gitdir: missing\n");
+  await expect(discoverWorkspace(cwd)).rejects.toThrow(marker);
+});
+
+test("distinguishes unborn HEAD, untracked, staged, clean, modified and detached states", async () => {
+  const root = repository();
+  const cwd = join(root, "src");
+  mkdirSync(cwd);
+  const workspace = await discoverWorkspace(cwd);
+  const initial = {
+    kind: "known",
+    branch: "main",
+    head: null,
+    hasChanges: false,
+  } satisfies GitStatus;
+  expect(await getGitStatus(workspace)).toEqual(initial);
+  git(root, "config", "status.showUntrackedFiles", "no");
+  const path = join(root, "file");
+  writeFileSync(path, "original");
+  expect(await getGitStatus(workspace)).toEqual({ ...initial, hasChanges: true });
+  git(root, "add", "file");
+  expect(await getGitStatus(workspace)).toEqual({ ...initial, hasChanges: true });
+  git(root, "commit", "-m", "initial");
+  const clean = { ...initial, head: git(root, "rev-parse", "HEAD") };
+  expect(await getGitStatus(workspace)).toEqual(clean);
+  git(root, "switch", "--detach");
+  writeFileSync(path, "edited");
+  expect(await getGitStatus(workspace)).toEqual({ ...clean, branch: null, hasChanges: true });
+});
+
+test("a linked worktree retains its own root, branch and changes", async () => {
+  const root = repository();
+  git(root, "commit", "--allow-empty", "-m", "initial");
+  const linked = join(tempDirectory(), "other checkout");
+  git(root, "worktree", "add", "-b", "topic", linked);
+  writeFileSync(join(linked, "file"), "new");
+  const workspace = await discoverWorkspace(linked);
+  expect(workspace).toEqual({ kind: "git", root: linked, cwd: linked });
+  expect(await getGitStatus(workspace)).toMatchObject({
+    kind: "known",
+    branch: "topic",
+    hasChanges: true,
+  });
+  expect(await getGitStatus(await discoverWorkspace(root))).toMatchObject({
+    branch: "main",
+    hasChanges: false,
+  });
+});
+
+test("reports unknown if the accepted repository disappears", async () => {
+  const outer = repository();
+  const root = join(outer, "nested");
+  git(outer, "init", root);
+  const workspace = await discoverWorkspace(root);
+  rmSync(join(root, ".git"), { recursive: true });
+  expect(await getGitStatus(workspace)).toEqual({ kind: "unknown" });
+});
+
+test("rejects a Git worktree root that differs from the approved folder", async () => {
+  const root = repository();
+  const workspace = await discoverWorkspace(root);
+  git(root, "config", "core.worktree", tempDirectory());
+  expect(await getGitStatus(workspace)).toEqual({ kind: "unknown" });
+});

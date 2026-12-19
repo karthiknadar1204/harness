@@ -1,0 +1,64 @@
+import { devNull } from "node:os";
+import { dirname } from "node:path";
+import type { GitStatus, Workspace } from "./types.ts";
+
+async function git(root: string, ...args: string[]) {
+  const child = Bun.spawn(
+    ["git", "-c", "core.fsmonitor=false", "-c", `core.hooksPath=${devNull}`, ...args],
+    {
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: devNull,
+        GIT_CEILING_DIRECTORIES: dirname(root),
+        GIT_OPTIONAL_LOCKS: "0",
+        GIT_TERMINAL_PROMPT: "0",
+      },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 5000,
+      killSignal: "SIGKILL",
+      maxBuffer: 4 * 1024 * 1024,
+    },
+  );
+  const [code, output, errors] = await Promise.all([
+    child.exited,
+    child.stdout.text(),
+    child.stderr.text(),
+  ]);
+  return code === 0 && !errors ? output : null;
+}
+
+export async function getGitStatus(workspace: Workspace): Promise<GitStatus> {
+  if (workspace.kind !== "git") return { kind: "unknown" };
+  const { root } = workspace;
+  try {
+    const checkout = await git(root, "rev-parse", "--show-toplevel");
+    if (checkout?.replace(/\r?\n$/, "") !== root) return { kind: "unknown" };
+
+    const output = await git(
+      root,
+      "status",
+      "--porcelain=v2",
+      "--branch",
+      "--no-ahead-behind",
+      "--ignore-submodules=dirty",
+      "--untracked-files=normal",
+    );
+    if (!output) return { kind: "unknown" };
+
+    const oid = /^# branch\.oid (\(initial\)|[0-9a-f]{40}|[0-9a-f]{64})$/m.exec(output)?.[1];
+    const branch = /^# branch\.head (.+)$/m.exec(output)?.[1];
+    if (!oid || !branch) return { kind: "unknown" };
+    return {
+      kind: "known",
+      branch: branch === "(detached)" ? null : branch,
+      head: oid === "(initial)" ? null : oid,
+      hasChanges: /^[12u?] /m.test(output),
+    };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
