@@ -1,5 +1,5 @@
 import { Database, SQLiteError } from "bun:sqlite";
-import { lstat, mkdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fingerprint, type JournalScope, journalScopeSchema } from "@repo/contracts/operations";
 import { outsideWorkspace } from "@repo/workspace";
@@ -9,6 +9,7 @@ import { markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
 type JournalOptions = { stateDir: string; root: string; scope: JournalScope };
+export type AccountScope = Extract<JournalScope, { kind: "account" }>;
 
 const busyTimeoutMs = 5000;
 
@@ -28,18 +29,27 @@ async function checkFile(path: string) {
   }
 }
 
-async function journalFile(stateDir: string, root: string, digest: string) {
+async function journalFile(stateDir: string, root: string | null, digest: string) {
   if (!isAbsolute(stateDir)) throw new Error("The state directory must be absolute.");
   const directory = join(stateDir, "journals");
-  const resolved = await outsideWorkspace(root, directory);
+  const resolved = root === null ? directory : await outsideWorkspace(root, directory);
   if (!resolved) throw new Error("The journal must be outside the workspace.");
+  if (root === null) {
+    await mkdir(stateDir, { recursive: true, mode: 0o700 });
+    const state = await lstat(stateDir);
+    if (!state.isDirectory() || state.uid !== process.getuid?.() || (state.mode & 0o022) !== 0) {
+      throw new Error(
+        "The account state directory must be owned and writable only by the current user.",
+      );
+    }
+  }
   await mkdir(resolved, { recursive: true, mode: 0o700 });
   const folder = await lstat(directory);
   if (!folder.isDirectory() || folder.uid !== process.getuid?.() || (folder.mode & 0o077) !== 0) {
     throw new Error("The journal directory must be private and owned by the current user.");
   }
 
-  const path = join(resolved, `${digest}.sqlite`);
+  const path = join(await realpath(resolved), `${digest}.sqlite`);
   try {
     await writeFile(path, "", { flag: "wx", mode: 0o600 });
   } catch (error) {
@@ -104,8 +114,17 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
   }
 }
 
-export async function openJournal({ stateDir, root, scope }: JournalOptions): Promise<Database> {
+export function openJournal({ stateDir, root, scope }: JournalOptions) {
+  return openScopedJournal(stateDir, root, scope);
+}
+
+export function openAccountJournal({ stateDir, scope }: { stateDir: string; scope: AccountScope }) {
+  return openScopedJournal(stateDir, null, scope);
+}
+
+async function openScopedJournal(stateDir: string, root: string | null, scope: JournalScope) {
   const parsed = journalScopeSchema.parse(scope);
+  if (root === null && parsed.kind !== "account") throw new Error("An account scope is required.");
   const digest = fingerprint(parsed);
   const path = await journalFile(stateDir, root, digest);
   const db = await connect(path);

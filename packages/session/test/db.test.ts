@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { JournalScope } from "@repo/contracts/operations";
-import { openJournal } from "../src/db.ts";
+import { openAccountJournal, openJournal } from "../src/db.ts";
 import { immediate } from "../src/transaction.ts";
 
 const directories: string[] = [];
@@ -102,6 +102,34 @@ test("path aliases cannot place journal files inside the project", async () => {
     openJournal({ ...settings, root: settings.stateDir, stateDir: settings.root }),
   ).rejects.toThrow("outside");
   expect(readdirSync(settings.root)).toEqual([]);
+});
+
+test("account journals work from home and reject relative paths, linked directories and linked files", async () => {
+  const { stateDir, root } = fixture();
+  const scope = {
+    kind: "account",
+    profile: "work",
+    account: { userId: "owner", origin: "https://harness.example" },
+  } satisfies JournalScope;
+  const home = dirname(stateDir);
+  await expect(openJournal({ stateDir, scope: project, root: home })).rejects.toThrow("outside");
+  await expect(openAccountJournal({ stateDir: "relative", scope })).rejects.toThrow("absolute");
+  symlinkSync(root, stateDir);
+  await expect(openAccountJournal({ stateDir, scope })).rejects.toThrow("state directory");
+  rmSync(stateDir);
+  mkdirSync(stateDir, { mode: 0o700 });
+  const directory = join(stateDir, "journals");
+  symlinkSync(root, directory);
+  await expect(openAccountJournal({ stateDir, scope })).rejects.toThrow("private");
+  expect(readdirSync(root)).toEqual([]);
+  rmSync(directory);
+  const db = await openAccountJournal({ stateDir, scope });
+  const path = db.filename;
+  db.close();
+  expect(statSync(directory).mode & 0o777).toBe(0o700);
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  linkSync(path, join(root, "linked"));
+  await expect(openAccountJournal({ stateDir, scope })).rejects.toThrow("private");
 });
 
 test("shared directories and linked database files are rejected", async () => {

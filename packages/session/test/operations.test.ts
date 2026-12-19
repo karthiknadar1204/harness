@@ -12,11 +12,13 @@ import {
 } from "@repo/contracts/operations";
 import { bundledCatalogue } from "@repo/models/catalogue";
 import {
+  acknowledgePreference,
   cancelOperation,
   finishAttempt,
   getReceipt,
   heartbeatAttempt,
   listEvents,
+  openAccountJournal,
   openJournal,
   readPending,
   reconcileAttempt,
@@ -30,6 +32,9 @@ import {
 
 const homes: string[] = [];
 const account = { origin: "https://harness.example", userId: "user-a" };
+const accountScope = { kind: "account", profile: "work", account } satisfies JournalScope;
+const preference = { key: operationKeySchema.parse("preference-1"), modelId: "vendor/model" };
+const confirmation = { id: randomUUID(), status: "succeeded", attempt: 0, resultId: "43" } as const;
 const key = operationKeySchema.parse("turn-1");
 const intent: TurnIntent = {
   prompt: "Explain the database",
@@ -76,6 +81,23 @@ function submit(db: Database) {
 function requireLease<T>(lease: T | null) {
   if (!lease) throw new Error("Missing lease");
   return lease;
+}
+
+async function runChild(script: string) {
+  const child = Bun.spawn([process.execPath, "-e", script], {
+    cwd: join(import.meta.dir, ".."),
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 8_000,
+  });
+  const [exit, output, error] = await Promise.all([
+    child.exited,
+    child.stdout.text(),
+    child.stderr.text(),
+  ]);
+  expect(error).toBe("");
+  expect(exit).toBe(0);
+  return output.trim();
 }
 
 test("a failed event insert rolls back the turn, conversation and request together", async () => {
@@ -187,14 +209,13 @@ test("a process exit preserves committed intent, discards incomplete writes and 
 
 test("a retry cannot switch accounts, profiles, servers, or use changed local input", async () => {
   const settings = fixture();
-  const scope = { kind: "account", profile: "work", account } satisfies JournalScope;
-  using db = await openJournal({ ...settings, scope });
-  const preference = { key, modelId: "vendor/model" };
+  const scope = accountScope;
+  using db = await openAccountJournal({ stateDir: settings.stateDir, scope });
   const claim = reservePreference(db, preference);
   if (claim.kind !== "created") throw new Error(claim.kind);
   const { id } = claim.receipt;
   expect(reservePreference(db, preference).kind).toBe("replay");
-  expect(reservePreference(db, { key, modelId: "other/model" }).kind).toBe("conflict");
+  expect(reservePreference(db, { ...preference, modelId: "other/model" }).kind).toBe("conflict");
   expect(readPending(db, scope, id)?.intent).toEqual({ modelId: preference.modelId });
   for (const active of [
     { ...scope, profile: "another" },
@@ -202,12 +223,120 @@ test("a retry cannot switch accounts, profiles, servers, or use changed local in
     { ...scope, account: { ...account, origin: "https://different.example" } },
   ]) {
     expect(() => readPending(db, active, id)).toThrow("changed");
+    expect(() => acknowledgePreference(db, { scope: active, id, receipt: confirmation })).toThrow(
+      "changed",
+    );
+    using other = await openAccountJournal({ stateDir: settings.stateDir, scope: active });
+    expect(() =>
+      acknowledgePreference(other, { scope: active, id, receipt: confirmation }),
+    ).toThrow("Missing");
+    expect(reservePreference(other, preference).kind).toBe("created");
   }
   db.exec("UPDATE operations SET intent='{}'");
   expect(() => readPending(db, scope, id)).toThrow("input has changed");
+  expect(() => reservePreference(db, preference)).toThrow("input has changed");
+  expect(() => acknowledgePreference(db, { scope, id, receipt: confirmation })).toThrow(
+    "input has changed",
+  );
   expect(() => submit(db)).toThrow("changed");
   using project = await openJournal(settings);
   expect(() => reservePreference(project, preference)).toThrow("account journal");
+});
+
+test("a v2 preference survives disconnect and simultaneous retries record the same remote receipt once", async () => {
+  const { root, stateDir } = fixture();
+  const settings = { stateDir, scope: accountScope };
+  const original = await openJournal({ ...settings, root });
+  const claim = reservePreference(original, preference);
+  if (claim.kind !== "created") throw new Error(claim.kind);
+  const { id } = claim.receipt;
+  const path = original.filename;
+  expect(original.query("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+  original.close();
+
+  const pending = await openAccountJournal(settings);
+  expect(pending.filename).toBe(path);
+  expect(readPending(pending, accountScope, id)).toMatchObject({
+    key: preference.key,
+    intent: { modelId: preference.modelId },
+    receipt: claim.receipt,
+  });
+  pending.close();
+  const script = `
+    import { openAccountJournal, reservePreference, acknowledgePreference } from "./src/index.ts";
+    const settings = ${JSON.stringify(settings)};
+    const db = await openAccountJournal(settings);
+    const { receipt: { id } } = reservePreference(db, ${JSON.stringify(preference)});
+    const receipt = acknowledgePreference(db, { scope: settings.scope, id, receipt: ${JSON.stringify(confirmation)} });
+    console.log(receipt.id);
+    db.close();
+  `;
+  const results = await Promise.all([runChild(script), runChild(script)]);
+  expect(results).toEqual([confirmation.id, confirmation.id]);
+  using db = await openAccountJournal(settings);
+  expect(readPending(db, accountScope, id)).toBeNull();
+  expect(reservePreference(db, preference)).toEqual({
+    kind: "replay",
+    receipt: { ...confirmation, id },
+  });
+  expect(listEvents(db, id, 0)).toMatchObject([
+    { sequence: 1, status: "claimed", evidenceId: null },
+    { sequence: 2, status: "succeeded", evidenceId: confirmation.id },
+  ]);
+}, 12_000);
+
+test("preference confirmation validates the server receipt and rolls back failed writes", async () => {
+  using db = await openAccountJournal({ stateDir: fixture().stateDir, scope: accountScope });
+  const claim = reservePreference(db, preference);
+  if (claim.kind !== "created") throw new Error(claim.kind);
+  const { id } = claim.receipt;
+  const input = { scope: accountScope, id, receipt: confirmation };
+  expect(startAttempt(db, id, leaseMs)).toBeNull();
+  for (const receipt of [
+    { ...confirmation, status: "failed" as const },
+    { ...confirmation, attempt: 1 },
+    { ...confirmation, id: "bad-id" },
+    { ...confirmation, resultId: "0" },
+  ]) {
+    expect(() => acknowledgePreference(db, { ...input, receipt })).toThrow();
+  }
+  db.exec(
+    "CREATE TRIGGER reject_ack BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'event failed'); END;",
+  );
+  expect(() => acknowledgePreference(db, input)).toThrow("event failed");
+  expect(getReceipt(db, id)).toEqual(claim.receipt);
+  expect(listEvents(db, id, 0)).toHaveLength(1);
+  db.exec("DROP TRIGGER reject_ack");
+  expect(acknowledgePreference(db, input)).toEqual(confirmation);
+  for (const receipt of [
+    { ...confirmation, id: randomUUID() },
+    { ...confirmation, resultId: "44" },
+  ]) {
+    expect(() => acknowledgePreference(db, { ...input, receipt })).toThrow("conflicts");
+  }
+  const next = reservePreference(db, {
+    ...preference,
+    key: operationKeySchema.parse("preference-2"),
+  });
+  if (next.kind !== "created") throw new Error(next.kind);
+  expect(() => acknowledgePreference(db, { ...input, id: next.receipt.id })).toThrow(
+    "different preference",
+  );
+  expect(cancelOperation(db, next.receipt.id)).toBe(true);
+  expect(() => acknowledgePreference(db, { ...input, id: next.receipt.id })).toThrow(
+    "no longer pending",
+  );
+  expect(listEvents(db, id, 0)).toHaveLength(2);
+});
+
+test("a disconnected preference older than the server retry window cannot be resubmitted", async () => {
+  using db = await openAccountJournal({ stateDir: fixture().stateDir, scope: accountScope });
+  const claim = reservePreference(db, preference);
+  if (claim.kind !== "created") throw new Error(claim.kind);
+  db.run("UPDATE operations SET created_at = ?", [Date.now() - retryWindowMs]);
+  expect(readPending(db, accountScope, claim.receipt.id)).toBeNull();
+  expect(reservePreference(db, preference)).toEqual({ kind: "expired" });
+  expect(listEvents(db, claim.receipt.id, 0)).toHaveLength(1);
 });
 
 test("an expired worker cannot update a newer attempt or replay an expired terminal key", async () => {
@@ -292,20 +421,7 @@ test("independent processes cannot append two live turns to the same conversatio
       console.log(submitTurn(db,${JSON.stringify(models)},${JSON.stringify(request)}).kind);
       db.close();
     `;
-    const child = Bun.spawn([process.execPath, "-e", script], {
-      cwd: join(import.meta.dir, ".."),
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 8_000,
-    });
-    const [exit, output, error] = await Promise.all([
-      child.exited,
-      child.stdout.text(),
-      child.stderr.text(),
-    ]);
-    expect(error).toBe("");
-    expect(exit).toBe(0);
-    return output.trim();
+    return runChild(script);
   });
   expect((await Promise.all(requests)).sort()).toEqual(["busy", "created"]);
   expect(db.query("SELECT count(*) AS n FROM turns").get()).toEqual({ n: 2 });

@@ -65,11 +65,7 @@ function begin(db: Database, id: string, leaseMs: number, parent: Attempt | null
       `)
         .get(parent.id, parent.attempt, parent.token, now, id);
       if (!allowed) return null;
-    } else if (
-      !db
-        .query("SELECT 1 FROM operations WHERE id = ? AND kind IN ('turn','model-preference')")
-        .get(id)
-    ) {
+    } else if (!db.query("SELECT 1 FROM operations WHERE id = ? AND kind = 'turn'").get(id)) {
       return null;
     }
     const token = randomUUID();

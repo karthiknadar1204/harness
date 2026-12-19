@@ -13,6 +13,8 @@ import {
   type TurnIntent,
   turnIntentSchema,
 } from "@repo/contracts/operations";
+import { preferenceIntentSchema, preferenceReceiptSchema } from "@repo/contracts/preferences";
+import type { AccountScope } from "./db.ts";
 import { appendState } from "./events.ts";
 import { planTurn, readTurnModel, recordSelection, type TurnModels } from "./model-events.ts";
 import { type Attempt, markExpired } from "./recover.ts";
@@ -25,6 +27,7 @@ type Operation = {
 };
 
 type Turn = { conversationId: string; turnId: string; taskId: string };
+type SavedInput = { intent: string; fingerprint: string };
 type Claim = { kind: "created" | "replay"; receipt: OperationReceipt };
 type Collision = { kind: "conflict" | "expired" };
 type SubmissionResult =
@@ -46,32 +49,39 @@ function verifyScope(db: Database, scope: JournalScope) {
   }
 }
 
+function readIntent(row: SavedInput) {
+  const intent: unknown = JSON.parse(row.intent);
+  if (fingerprint(intent) !== row.fingerprint) throw new Error("The saved input has changed.");
+  return intent;
+}
+
+function expiredPreference(kind: OperationKind, createdAt: number) {
+  return kind === "model-preference" && Date.now() - createdAt >= retryWindowMs;
+}
+
 export function readPending(db: Database, scope: JournalScope, id: string) {
   return immediate(db, () => {
     verifyScope(db, scope);
     markExpired(db);
     const row = db
       .query<
-        {
+        SavedInput & {
           kind: OperationKind;
           key: OperationKey;
-          intent: string;
-          fingerprint: string;
+          created_at: number;
           turnId: string | null;
         },
         [string]
       >(`
-      SELECT kind,request_key AS key,intent,fingerprint,turn_id AS turnId FROM operations
+      SELECT kind,request_key AS key,intent,fingerprint,created_at,turn_id AS turnId FROM operations
       WHERE id = ? AND status IN ('claimed','running','uncertain')
     `)
       .get(id);
-    if (!row) return null;
-    const intent: unknown = JSON.parse(row.intent);
-    if (fingerprint(intent) !== row.fingerprint) throw new Error("The saved input has changed.");
+    if (!row || expiredPreference(row.kind, row.created_at)) return null;
     return {
       kind: row.kind,
       key: row.key,
-      intent,
+      intent: readIntent(row),
       receipt: readReceipt(db, id),
       selection: row.turnId ? readTurnModel(db, row.turnId) : null,
     };
@@ -88,19 +98,20 @@ function readReceipt(db: Database, id: string) {
 
 function existing(db: Database, request: Operation): Claim | Collision | null {
   const row = db
-    .query<{ id: string; fingerprint: string; updated_at: number }, [string, string]>(
-      "SELECT id, fingerprint, updated_at FROM operations WHERE kind = ? AND request_key = ?",
+    .query<SavedInput & { id: string; created_at: number; updated_at: number }, [string, string]>(
+      "SELECT id, intent, fingerprint, created_at, updated_at FROM operations WHERE kind = ? AND request_key = ?",
     )
     .get(request.kind, request.key);
   if (!row) return null;
+  readIntent(row);
   markExpired(db);
   const receipt = readReceipt(db, row.id);
   if (!receipt) throw new Error("Missing operation receipt.");
-  if (
-    ["succeeded", "failed", "cancelled"].includes(receipt.status) &&
-    Date.now() - row.updated_at >= retryWindowMs
-  )
-    return { kind: "expired" };
+  const terminal = ["succeeded", "failed", "cancelled"].includes(receipt.status);
+  const expired = terminal
+    ? Date.now() - row.updated_at >= retryWindowMs
+    : expiredPreference(request.kind, row.created_at);
+  if (expired) return { kind: "expired" };
   if (row.fingerprint !== fingerprint(request.intent)) return { kind: "conflict" };
   return { kind: "replay", receipt };
 }
@@ -200,16 +211,58 @@ export function submitTurn(
 }
 
 export function reservePreference(db: Database, input: { key: OperationKey; modelId: string }) {
-  if (!input.modelId.trim() || input.modelId.length > 256)
-    throw new Error("Invalid model identifier.");
   const request: Operation = {
     kind: "model-preference",
     key: operationKeySchema.parse(input.key),
-    intent: { modelId: input.modelId },
+    intent: preferenceIntentSchema.parse({ modelId: input.modelId }),
   };
   return immediate(db, () => {
     requireScope(db, "account");
     return existing(db, request) ?? insert(db, request, null);
+  });
+}
+
+export function acknowledgePreference(
+  db: Database,
+  input: { scope: AccountScope; id: string; receipt: OperationReceipt },
+) {
+  const { id, scope } = input;
+  const receipt = preferenceReceiptSchema.parse(input.receipt);
+  return immediate(db, () => {
+    verifyScope(db, scope);
+    requireScope(db, "account");
+    const row = db
+      .query<
+        SavedInput & { status: string; resultId: string | null; remoteId: string | null },
+        [string]
+      >(`
+      SELECT o.intent, o.fingerprint, o.status, o.result_id AS resultId, e.evidence_id AS remoteId
+      FROM operations o LEFT JOIN events e ON e.operation_id = o.id AND e.status = 'succeeded'
+      WHERE o.id = ? AND o.kind = 'model-preference' AND o.attempt = 0
+    `)
+      .get(id);
+    if (!row) throw new Error("Missing account preference claim.");
+    preferenceIntentSchema.parse(readIntent(row));
+    if (row.status === "succeeded") {
+      if (row.remoteId !== receipt.id || row.resultId !== receipt.resultId)
+        throw new Error("The server receipt conflicts with the saved preference.");
+      return receipt;
+    }
+    if (row.status !== "claimed") throw new Error("The preference is no longer pending.");
+    const duplicate = db
+      .query(`
+      SELECT 1 FROM events e JOIN operations o ON o.id = e.operation_id
+      WHERE o.kind = 'model-preference' AND e.status = 'succeeded'
+        AND (e.evidence_id = ? OR o.result_id = ?) LIMIT 1
+    `)
+      .get(receipt.id, receipt.resultId);
+    if (duplicate) throw new Error("The server receipt belongs to a different preference.");
+    db.run(
+      "UPDATE operations SET status = 'succeeded', result_id = ?, updated_at = ? WHERE id = ?",
+      [receipt.resultId, Date.now(), id],
+    );
+    appendState(db, id, receipt.id);
+    return receipt;
   });
 }
 
