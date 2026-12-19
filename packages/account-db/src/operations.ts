@@ -78,12 +78,12 @@ async function matchOperation(
   return { kind: "replay", receipt: receiptSchema.parse(row.receipt) };
 }
 
-export function lookupOperation(db: AccountDatabase, request: OperationRequest) {
+export function lookupOperation(db: AccountDatabase | Transaction, request: OperationRequest) {
   return db.transaction((tx) => matchOperation(tx, request, fingerprint(request.intent)));
 }
 
 function submit(
-  db: AccountDatabase,
+  db: AccountDatabase | Transaction,
   { userId, kind, key, intent }: OperationRequest,
   effect: DatabaseEffect | null,
 ): Promise<OperationResult> {
@@ -117,7 +117,7 @@ function submit(
   });
 }
 
-export function reserveOperation(db: AccountDatabase, request: OperationRequest) {
+export function reserveOperation(db: AccountDatabase | Transaction, request: OperationRequest) {
   return submit(db, request, null);
 }
 

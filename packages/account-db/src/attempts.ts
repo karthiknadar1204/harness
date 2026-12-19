@@ -22,7 +22,7 @@ function current({ id, attempt }: AttemptRef) {
   return and(eq(attempts.operationId, id), eq(attempts.attempt, attempt), isNull(attempts.outcome));
 }
 
-function active(lease: Attempt) {
+export function active(lease: Attempt) {
   return and(current(lease), eq(attempts.token, lease.token), gt(attempts.leaseUntil, now));
 }
 
@@ -40,7 +40,11 @@ async function lockAttempt(tx: Transaction, ref: AttemptRef, status: "running" |
   return Boolean(row);
 }
 
-export async function startAttempt(db: AccountDatabase, ref: OperationRef, leaseMs: number) {
+export async function startAttempt(
+  db: AccountDatabase | Transaction,
+  ref: OperationRef,
+  leaseMs: number,
+) {
   return db.transaction(async (tx) => {
     const [row] = await tx
       .update(operations)
@@ -99,7 +103,7 @@ async function settle(
 }
 
 export async function finishAttempt(
-  db: AccountDatabase,
+  db: AccountDatabase | Transaction,
   lease: Attempt,
   outcome: Completion | { status: "uncertain" },
 ) {
