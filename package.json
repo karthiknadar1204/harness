@@ -2,13 +2,22 @@
   "name": "harness",
   "private": true,
   "scripts": {
-    "build": "turbo run build",
-    "dev": "turbo run dev",
+    "build": "turbo run build --filter=@repo/cli",
+    "dev": "bun run apps/cli/src/main.ts",
     "lint": "turbo run lint",
-    "format": "prettier --write \"**/*.{ts,tsx,md}\"",
-    "check-types": "turbo run check-types"
+    "format": "biome format --write apps/cli packages/agent packages/workspace",
+    "check-types": "turbo run check-types",
+    "build:all": "turbo run build",
+    "dev:web": "turbo run dev --filter=web",
+    "format:check": "biome format apps/cli packages/agent packages/workspace",
+    "format:starter": "prettier --write \"apps/{docs,web}/**/*.{ts,tsx,md}\" \"packages/ui/src/**/*.{ts,tsx}\"",
+    "typecheck": "turbo run check-types --filter=@repo/cli...",
+    "test": "turbo run test",
+    "test:terminal": "turbo run test:terminal",
+    "check": "bun run format:check && turbo run lint check-types test test:terminal --filter=@repo/cli..."
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "prettier": "3.9.6",
     "turbo": "^2.11.17",
     "typescript": "7.0.2"

@@ -16,6 +16,18 @@
     "dev": {
       "cache": false,
       "persistent": true
+    },
+    "@repo/cli#build": {
+      "cache": false,
+      "outputs": ["dist/**"]
+    },
+    "test": {
+      "cache": false
+    },
+    "test:terminal": {
+      "dependsOn": ["build"],
+      "cache": false
     }
-  }
+  },
+  "globalDependencies": ["biome.json", "packages/typescript-config/*.json"]
 }
