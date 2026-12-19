@@ -90,7 +90,7 @@ export async function openController({
       ? commitCommand(db, {
           key,
           input,
-          unattended: unattended === "edit" ? "unknown" : unattended,
+          unattended,
           events: failedCommand(key, "Local tools require an interactive terminal."),
         })
       : commitCommand(db, {

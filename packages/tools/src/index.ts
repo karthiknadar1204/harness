@@ -4,5 +4,5 @@ export { type Evidence, type InspectionResult, verifyEvidence, visiblePath } fro
 export { type PendingTool, startTool, type ToolResult } from "./executor.ts";
 export { type Inspection, inspectionSchema, inspectWorkspace, rangeSchema } from "./inspection.ts";
 export { preparePatch, validateEdits } from "./patch.ts";
-export type { ToolWorkspace } from "./prepare.ts";
 export { parseTool, registry, type ToolCall } from "./registry.ts";
+export type { ToolWorkspace } from "./workspace.ts";

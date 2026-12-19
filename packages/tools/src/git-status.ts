@@ -1,7 +1,7 @@
 import { filterSecrets } from "@repo/policy";
 import { getGitStatus } from "@repo/workspace";
 import { result } from "./evidence.ts";
-import type { ToolWorkspace } from "./prepare.ts";
+import type { ToolWorkspace } from "./workspace.ts";
 
 export async function gitStatus({ root }: ToolWorkspace) {
   const status = await getGitStatus({ root, cwd: root, kind: "git" });

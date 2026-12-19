@@ -1,7 +1,7 @@
 import { checkDirectory, checkFile } from "@repo/policy";
 import { listWorkspaceDirectory } from "@repo/workspace";
 import { fits, result, visiblePath } from "./evidence.ts";
-import type { ToolWorkspace } from "./prepare.ts";
+import type { ToolWorkspace } from "./workspace.ts";
 
 export function directory(workspace: ToolWorkspace, path: string, limit: number) {
   const { root, protectedRoots } = workspace;

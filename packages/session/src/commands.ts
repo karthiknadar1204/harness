@@ -14,6 +14,8 @@ import {
   operationKeySchema,
   retryWindowMs,
 } from "@repo/contracts/operations";
+import { readEdit } from "./checkpoints.ts";
+import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
 import type { ToolDecision } from "./decisions.ts";
 import { immediate } from "./transaction.ts";
@@ -34,25 +36,16 @@ type SavedInput = { input: string; fingerprint: string };
 type SavedResult = { checkpoint: string; events: string; digest: string };
 type SavedRun = SavedInput & SavedResult & { createdAt: number };
 
-export function activeCommandState(db: Database) {
-  const row = db
-    .query<CommandState & { digest: string }, []>(`
-      SELECT conversation_id AS conversationId, mode, model_id AS modelId, digest
-      FROM command_state WHERE id=1
-    `)
-    .get();
-  if (!row) return null;
-  const { digest, ...state } = row;
-  if (fingerprint(state) !== digest) throw new Error("The saved command state has changed.");
-  return commandStateSchema.parse(state);
-}
-
 function initialState(): CommandState {
   return { conversationId: randomUUID(), mode: "ask", modelId: null };
 }
 
 function saveState(db: Database, previous: CommandState | null, state: CommandState, now: number) {
   if (previous?.conversationId !== state.conversationId) {
+    if (previous && readEdit(db, previous.conversationId, null, "pending"))
+      throw new Error(
+        "Unfinished edit. Use /resume or /resume --keep before starting a new conversation.",
+      );
     db.run("INSERT INTO conversations (id,created_at) VALUES (?,?)", [state.conversationId, now]);
   } else if (previous.mode === state.mode && previous.modelId === state.modelId) return;
   db.run(

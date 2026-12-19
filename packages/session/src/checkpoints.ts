@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { CommandState } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
 import { z } from "zod";
-import { activeCommandState } from "./commands.ts";
+import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
 import { immediate } from "./transaction.ts";
 
@@ -43,7 +43,38 @@ const actionSchema = z
   .refine((action) => new Set(action.files.map((file) => file.path)).size === action.files.length);
 export type EditFile = z.infer<typeof fileSchema>;
 export type EditAction = z.infer<typeof actionSchema>;
-export type Checkpoint = { action: EditAction; completed: string[]; undone: string[] };
+export type Checkpoint = {
+  action: EditAction;
+  completed: string[];
+  skipped: string[];
+  undone: string[];
+};
+
+type Outcome = "applied" | "skipped";
+type Receipt = { path: string; outcome: Outcome; digest: string };
+
+function receiptDigest(action: string, file: EditFile, outcome: Outcome) {
+  const { path, intended } = file;
+  const receipt = { action, path, intended };
+  return fingerprint(outcome === "applied" ? receipt : { ...receipt, outcome });
+}
+
+function saveReceipt(
+  db: Database,
+  id: string,
+  actionDigest: string,
+  file: EditFile,
+  outcome: Outcome,
+) {
+  const digest = receiptDigest(actionDigest, file, outcome);
+  db.run("INSERT INTO edit_results(action_id,path,outcome,digest,completed_at) VALUES(?,?,?,?,?)", [
+    id,
+    file.path,
+    outcome,
+    digest,
+    Date.now(),
+  ]);
+}
 
 type Row = { id: string; undo_of: string | null; data: string; digest: string };
 function load(db: Database, row: Row, conversationId: string) {
@@ -56,17 +87,20 @@ function load(db: Database, row: Row, conversationId: string) {
   )
     throw new Error("Edit checkpoint changed.");
   const receipts = db
-    .query<{ path: string; digest: string }, [string]>(
-      "SELECT path,digest FROM edit_results WHERE action_id=?",
+    .query<Receipt, [string]>(
+      "SELECT path,outcome,digest FROM edit_results WHERE action_id=? ORDER BY path",
     )
     .all(row.id);
-  const completed = receipts.map(({ path, digest }) => {
+  const completed: string[] = [];
+  const skipped: string[] = [];
+  for (const { path, outcome, digest } of receipts) {
     const file = action.files.find((entry) => entry.path === path);
-    if (!file || digest !== fingerprint({ action: row.digest, path, intended: file.intended }))
+    if (!file || digest !== receiptDigest(row.digest, file, outcome))
       throw new Error("Edit receipt changed.");
-    return path;
-  });
-  return { action, completed };
+    if (outcome === "applied") completed.push(path);
+    else skipped.push(path);
+  }
+  return { action, completed, skipped };
 }
 
 export function readEdit(
@@ -155,21 +189,31 @@ export function commitEditFile(
   immediate(db, () => {
     requireCode(db, state, action);
     const pending = readEdit(db, state.conversationId, action.id, "pending");
-    const file = action.files.find((entry) => entry.path === path);
+    const file = pending?.action.files.find((entry) => entry.path === path);
     const digest = fingerprint(action);
     if (
       !file ||
       !pending ||
       pending.completed.includes(path) ||
+      pending.skipped.includes(path) ||
       fingerprint(pending.action) !== digest
     )
       throw new Error("Edit is no longer pending.");
     apply();
-    db.run("INSERT INTO edit_results(action_id,path,digest,completed_at) VALUES(?,?,?,?)", [
-      action.id,
-      path,
-      fingerprint({ action: digest, path, intended: file.intended }),
-      Date.now(),
-    ]);
+    saveReceipt(db, pending.action.id, digest, file, "applied");
+  });
+}
+
+export function closeEdit(db: Database, state: CommandState, checkpoint: Checkpoint) {
+  immediate(db, () => {
+    requireCode(db, state, checkpoint.action);
+    const pending = readEdit(db, state.conversationId, null, "pending");
+    if (!pending || fingerprint(pending) !== fingerprint(checkpoint))
+      throw new Error("Edit is no longer pending.");
+    const digest = fingerprint(pending.action);
+    for (const file of pending.action.files) {
+      if (pending.completed.includes(file.path) || pending.skipped.includes(file.path)) continue;
+      saveReceipt(db, pending.action.id, digest, file, "skipped");
+    }
   });
 }

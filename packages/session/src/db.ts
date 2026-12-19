@@ -10,6 +10,7 @@ import decisions from "../migrations/0004.sql" with { type: "text" };
 import generations from "../migrations/0005.sql" with { type: "text" };
 import context from "../migrations/0006.sql" with { type: "text" };
 import edits from "../migrations/0007.sql" with { type: "text" };
+import recovery from "../migrations/0008.sql" with { type: "text" };
 import { markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
@@ -103,7 +104,7 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
   if (version === 0) {
     db.exec(initial);
     db.run("INSERT INTO journal_scope (id, digest, kind) VALUES (1, ?, ?)", [digest, kind]);
-  } else if (version === undefined || version < 1 || version > 7) {
+  } else if (version === undefined || version < 1 || version > 8) {
     throw new Error("Unsupported journal version. Check your Harness installation.");
   }
   const row = db
@@ -118,9 +119,10 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
   if (version < 4) db.exec(decisions);
   if (version < 5) db.exec(generations);
   if (version < 6) db.exec(context);
-  if (version < 7) {
-    db.exec(edits);
-    db.exec("PRAGMA user_version = 7");
+  if (version < 7) db.exec(edits);
+  if (version < 8) {
+    db.exec(recovery);
+    db.exec("PRAGMA user_version = 8");
   }
 }
 

@@ -3,28 +3,14 @@ import {
   type ApprovalReview,
   allowedCommand,
   approvalDigest,
-  checkFile,
   decide,
   filterSecrets,
 } from "@repo/policy";
-import { inspectNewFile, readWorkspaceFile, workspaceIdentity } from "@repo/workspace";
+import { inspectNewFile, workspaceIdentity } from "@repo/workspace";
 import { sandboxImage } from "@repo/workspace/sandbox";
 import { captureFile, change } from "./patch.ts";
 import { registry, type ToolCall } from "./registry.ts";
-
-export type ToolWorkspace = {
-  root: string;
-  identity: string | null;
-  protectedRoots: readonly string[];
-};
-
-export function snapshot(workspace: ToolWorkspace, path: string) {
-  const { root, protectedRoots } = workspace;
-  const rules = checkFile(root, path, protectedRoots);
-  const { text, version } = readWorkspaceFile(root, path, registry.read.limitBytes);
-  if (rules !== checkFile(root, path, protectedRoots)) throw new Error("Ignore rules changed.");
-  return { path, text, version, rules };
-}
+import { snapshot, type ToolWorkspace } from "./workspace.ts";
 
 function inspect(workspace: ToolWorkspace, call: ToolCall) {
   const { root } = workspace;

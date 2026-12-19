@@ -22,6 +22,7 @@ Interactive tools use paths relative to the confirmed project root.
   /diff [turn-id]              Inspect the latest or selected edit
   /undo [turn-id] [path]       Reverse a turn or a selected file after review
   /resume [id]                 Review an interrupted edit or undo
+  /resume --keep               Keep current files and skip unresolved changes
   /run bun --version           Check the isolated Bun runtime in Code mode
   /run bun ./app.ts            Run a script using only the files listed
   /run bun test ./a.test.ts    Append dependency paths to include them

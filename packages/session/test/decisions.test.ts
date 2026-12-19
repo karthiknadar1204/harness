@@ -22,6 +22,14 @@ test("decisions survive restarts, reject stale sessions and never grant a second
     };
     using db = await openJournal(settings);
     const previous = readCommandState(db);
+    const edit = {
+      id: crypto.randomUUID(),
+      state: previous,
+      tool: "edit",
+      digest: fingerprint("proposed edit"),
+      decision: "approved",
+    } as const;
+    expect(recordDecision(db, () => edit)).toBe("denied");
     const key = operationKeySchema.parse("mode");
     commitCommand(db, {
       key,
@@ -59,8 +67,12 @@ test("decisions survive restarts, reject stale sessions and never grant a second
     expect(
       recordDecision(second, () => ({ ...decision, id: crypto.randomUUID(), decision: "denied" })),
     ).toBe("denied");
+    expect(recordDecision(db, () => edit)).toBe("changed");
+    expect(recordDecision(db, () => ({ ...edit, state, decision: "allowed" }))).toBe("denied");
+    expect(recordDecision(db, () => ({ ...edit, state }))).toBe("approved");
+    expect(recordDecision(second, () => ({ ...edit, state }))).toBe("duplicate");
     const rows = db.query("SELECT * FROM tool_decisions ORDER BY id").all();
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(9);
     expect(JSON.stringify(rows)).not.toContain("never save raw input");
   } finally {
     rmSync(home, { force: true, recursive: true });

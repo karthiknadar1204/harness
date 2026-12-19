@@ -128,6 +128,7 @@ test("a mode change during review invalidates approval and restores the active m
     { send: "/status\r" },
     { expect: "Project" },
     { expect: "Plan" },
+    ...codeMode,
   ]);
   expect(readFileSync(item, "utf8")).toBe("foo\n");
 });
@@ -271,6 +272,7 @@ test("exec cannot edit, undo or resume changes or save patch contents in command
     "/apply missing",
     "/undo",
     "/resume",
+    "/resume --keep",
   ]) {
     const result = exec(input);
     expect(result.code).toBe(1);

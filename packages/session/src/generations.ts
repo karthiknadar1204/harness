@@ -9,7 +9,7 @@ import {
   operationKeySchema,
   retryWindowMs,
 } from "@repo/contracts/operations";
-import { activeCommandState } from "./commands.ts";
+import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
 import { recordSelection } from "./model-events.ts";
 import { insert, reserveStep } from "./operations.ts";

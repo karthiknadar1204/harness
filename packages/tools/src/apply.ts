@@ -12,7 +12,7 @@ import {
 } from "@repo/session";
 import { lockWorkspace, replaceWorkspaceFile } from "@repo/workspace";
 import { captureFile, EditError } from "./patch.ts";
-import type { ToolWorkspace } from "./prepare.ts";
+import type { ToolWorkspace } from "./workspace.ts";
 
 export type EditContext = {
   db: Database;

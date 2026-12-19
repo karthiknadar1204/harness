@@ -2,14 +2,14 @@ import type { Database } from "bun:sqlite";
 import { commandStateSchema } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
 import { z } from "zod";
-import { activeCommandState } from "./commands.ts";
+import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
 import { immediate } from "./transaction.ts";
 
 const schema = z.strictObject({
   id: z.uuid(),
   state: commandStateSchema,
-  tool: z.enum(["read", "create", "run", "unknown"]),
+  tool: z.enum(["read", "create", "edit", "run", "unknown"]),
   digest: z.string().regex(/^[0-9a-f]{64}$/),
   decision: z.enum(["allowed", "approved", "denied", "changed", "cancelled", "unattended"]),
 });
@@ -22,7 +22,7 @@ function disposition(db: Database, request: ToolDecision) {
   if (
     decision === "allowed"
       ? tool !== "read"
-      : state.mode !== "code" || (tool !== "run" && tool !== "create")
+      : state.mode !== "code" || (tool !== "run" && tool !== "create" && tool !== "edit")
   )
     return "denied";
   const prior = db

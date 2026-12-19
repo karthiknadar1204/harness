@@ -4,8 +4,8 @@ import { checkFile, filterSecrets } from "@repo/policy";
 import type { EditFile } from "@repo/session";
 import { workspaceIdentity, workspaceSnapshot } from "@repo/workspace";
 import { type Evidence, visiblePath } from "./evidence.ts";
-import { snapshot, type ToolWorkspace } from "./prepare.ts";
 import { registry } from "./registry.ts";
+import { snapshot, type ToolWorkspace } from "./workspace.ts";
 
 export class EditError extends Error {}
 

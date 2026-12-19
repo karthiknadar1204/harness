@@ -26,6 +26,7 @@ export function parseEdit(input: string): EditRequest | null {
       case "/apply":
         return rest.length === 1 ? { kind: "proposal", key: arg } : null;
       case "/resume":
+        if (arg === "--keep") return { kind: "keep" };
         return !arg || turn.safeParse(arg).success ? { kind: "resume", id: arg || null } : null;
       case "/undo": {
         const first = rest[0];

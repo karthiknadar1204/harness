@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CommandEvents, CommandState } from "@repo/contracts/events";
@@ -13,8 +13,10 @@ import {
   retryWindowMs,
 } from "@repo/contracts/operations";
 import { bundledCatalogue } from "@repo/models/catalogue";
+import decisions from "../migrations/0004.sql" with { type: "text" };
 import {
   cancelOperation,
+  closeEdit,
   commitCommand,
   commitEditFile,
   listModelChanges,
@@ -23,6 +25,7 @@ import {
   readCommandState,
   readEdit,
   recentInputs,
+  recordDecision,
   saveEdit,
   submitTurn,
   type TurnModels,
@@ -86,23 +89,15 @@ const next = request("new", "/new", "new", () => ({
   modelId: null,
 }));
 
-test("a v6 conversation upgrades with durable per-file checkpoints and no cross-conversation writes", async () => {
-  const settings = fixture();
-  const old = await openJournal(settings);
-  commitCommand(
-    old,
-    request("code", "/mode code", "mode", (state) => ({ ...state, mode: "code" })),
-  );
-  const state = readCommandState(old);
-  old.exec("DROP TABLE edit_results; DROP TABLE edit_actions; PRAGMA user_version=6");
-  old.close();
-  const db = await openJournal(settings);
-  const action = {
+const code = request("code", "/mode code", "mode", (state) => ({ ...state, mode: "code" }));
+
+function creation(root: string, conversationId: string, paths: string[]) {
+  return {
     id: randomUUID(),
-    conversationId: state.conversationId,
-    workspace: fingerprint(settings.root),
+    conversationId,
+    workspace: fingerprint(root),
     undoOf: null,
-    files: ["a.ts", "b.ts"].map((path) => ({
+    files: paths.map((path) => ({
       path,
       before: null,
       after: path,
@@ -114,6 +109,33 @@ test("a v6 conversation upgrades with durable per-file checkpoints and no cross-
       intended: fingerprint(path),
     })),
   };
+}
+
+function inverse(action: ReturnType<typeof creation>) {
+  return {
+    ...action,
+    id: randomUUID(),
+    undoOf: action.id,
+    files: action.files.map((file) => ({
+      ...file,
+      before: file.after,
+      after: null,
+      version: fingerprint(file.path),
+      original: file.intended,
+      intended: file.original,
+    })),
+  };
+}
+
+test("a v6 conversation upgrades with durable per-file checkpoints and no cross-conversation writes", async () => {
+  const settings = fixture();
+  const old = await openJournal(settings);
+  commitCommand(old, code);
+  const state = readCommandState(old);
+  old.exec("DROP TABLE edit_results; DROP TABLE edit_actions; PRAGMA user_version=6");
+  old.close();
+  const db = await openJournal(settings);
+  const action = creation(settings.root, state.conversationId, ["a.ts", "b.ts"]);
   try {
     expect(readCommandState(db)).toEqual(state);
     saveEdit(db, state, action);
@@ -125,13 +147,16 @@ test("a v6 conversation upgrades with durable per-file checkpoints and no cross-
     db.close();
   }
   using restored = await openJournal(settings);
-  expect(readEdit(restored, state.conversationId, null, "pending")).toEqual({
-    action,
-    completed: ["a.ts"],
-    undone: [],
-  });
+  const pending = readEdit(restored, state.conversationId, null, "pending");
+  if (!pending) throw new Error("No pending edit.");
+  expect(pending).toEqual({ action, completed: ["a.ts"], skipped: [], undone: [] });
   expect(readEdit(restored, randomUUID(), action.id, "turn")).toBeNull();
-  commitCommand(restored, next);
+  expect(() => commitCommand(restored, next)).toThrow(
+    "Unfinished edit. Use /resume or /resume --keep before starting a new conversation.",
+  );
+  expect(readCommandState(restored)).toEqual(state);
+  closeEdit(restored, state, pending);
+  expect(commitCommand(restored, next).kind).toBe("created");
   expect(() =>
     commitEditFile(restored, state, action, "b.ts", () =>
       writeFileSync(join(settings.root, "b.ts"), "b.ts"),
@@ -141,6 +166,105 @@ test("a v6 conversation upgrades with durable per-file checkpoints and no cross-
   expect(() => readEdit(restored, state.conversationId, action.id, "turn")).toThrow(
     "checkpoint changed",
   );
+});
+
+test("closing a pending edit rejects stale reviews and leaves every remaining file untouched", async () => {
+  const settings = fixture();
+  using db = await openJournal(settings);
+  using other = await openJournal(settings);
+  commitCommand(db, code);
+  const state = readCommandState(db);
+  const { conversationId } = state;
+  const action = creation(settings.root, conversationId, ["a.ts", "b.ts", "c.ts"]);
+  saveEdit(db, state, action);
+  const stale = readEdit(db, conversationId, null, "pending");
+  if (!stale) throw new Error("No pending edit.");
+  commitEditFile(other, state, action, "a.ts", () =>
+    writeFileSync(join(settings.root, "a.ts"), "a.ts"),
+  );
+  expect(() => closeEdit(db, state, stale)).toThrow("no longer pending");
+  const pending = readEdit(db, conversationId, null, "pending");
+  if (!pending) throw new Error("No pending edit.");
+  commitCommand(
+    other,
+    request("plan", "/mode plan", "mode", (current) => ({ ...current, mode: "plan" })),
+  );
+  expect(() => closeEdit(db, state, pending)).toThrow("conversation changed");
+  expect(() => commitCommand(other, next)).toThrow("Unfinished edit.");
+  commitCommand(
+    other,
+    request("code-again", "/mode code", "mode", (current) => ({ ...current, mode: "code" })),
+  );
+  db.exec(
+    "CREATE TRIGGER fail_close BEFORE INSERT ON edit_results WHEN NEW.path='c.ts' BEGIN SELECT RAISE(ABORT, 'journal failure'); END",
+  );
+  expect(() => closeEdit(db, state, pending)).toThrow("journal failure");
+  expect(readEdit(other, conversationId, null, "pending")).toEqual(pending);
+  db.exec("DROP TRIGGER fail_close");
+  closeEdit(db, state, pending);
+  expect(() => closeEdit(other, state, pending)).toThrow("no longer pending");
+  expect(readEdit(other, conversationId, null, "pending")).toBeNull();
+  expect(readEdit(other, conversationId, action.id, "turn")).toEqual({
+    action,
+    completed: ["a.ts"],
+    skipped: ["b.ts", "c.ts"],
+    undone: [],
+  });
+  expect(() =>
+    commitEditFile(other, state, action, "b.ts", () =>
+      writeFileSync(join(settings.root, "b.ts"), "b.ts"),
+    ),
+  ).toThrow("no longer pending");
+  expect(readdirSync(settings.root)).toEqual(["a.ts"]);
+  expect(() => saveEdit(other, state, inverse(action))).toThrow("Invalid undo target.");
+  db.exec("UPDATE edit_results SET outcome='applied' WHERE path='b.ts'");
+  expect(() => readEdit(db, conversationId, action.id, "turn")).toThrow("receipt changed");
+});
+
+test("v7 approvals and applied receipts survive migration, and a skipped undo can be retried", async () => {
+  const settings = fixture();
+  const old = await openJournal(settings);
+  commitCommand(old, code);
+  const state = readCommandState(old);
+  const { conversationId } = state;
+  old.exec(
+    "DROP TABLE tool_decisions; ALTER TABLE edit_results DROP COLUMN outcome; PRAGMA user_version=7",
+  );
+  old.exec(decisions);
+  const approval = {
+    id: randomUUID(),
+    state,
+    tool: "create",
+    digest: fingerprint("a.ts"),
+    decision: "approved",
+  } as const;
+  expect(recordDecision(old, () => approval)).toBe("approved");
+  const action = creation(settings.root, conversationId, ["a.ts"]);
+  saveEdit(old, state, action);
+  const path = "a.ts";
+  const receipt = fingerprint({ action: fingerprint(action), path, intended: fingerprint(path) });
+  writeFileSync(join(settings.root, path), path);
+  old.run("INSERT INTO edit_results VALUES (?,?,?,?)", [action.id, path, receipt, Date.now()]);
+  old.close();
+  using db = await openJournal(settings);
+  expect(recordDecision(db, () => approval)).toBe("duplicate");
+  expect(readEdit(db, conversationId, null, "turn")).toEqual({
+    action,
+    completed: [path],
+    skipped: [],
+    undone: [],
+  });
+  const undo = inverse(action);
+  saveEdit(db, state, undo);
+  const pending = readEdit(db, conversationId, null, "pending");
+  if (!pending) throw new Error("No pending undo.");
+  closeEdit(db, state, pending);
+  expect(readEdit(db, conversationId, action.id, "turn")?.undone).toEqual([]);
+  const retry = { ...undo, id: randomUUID() };
+  saveEdit(db, state, retry);
+  commitEditFile(db, state, retry, path, () => rmSync(join(settings.root, path)));
+  expect(readEdit(db, conversationId, action.id, "turn")?.undone).toEqual([path]);
+  expect(readdirSync(settings.root)).toEqual([]);
 });
 
 test("reopening restores the current checkpoint, and replay returns old events without applying an old checkpoint", async () => {

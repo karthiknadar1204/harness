@@ -1,6 +1,6 @@
 import { fits, result, source } from "./evidence.ts";
 import type { Inspection } from "./inspection.ts";
-import type { ToolWorkspace } from "./prepare.ts";
+import type { ToolWorkspace } from "./workspace.ts";
 
 export function readRange(workspace: ToolWorkspace, action: Extract<Inspection, { tool: "read" }>) {
   const { path, start, end } = action;

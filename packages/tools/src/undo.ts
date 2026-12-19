@@ -1,6 +1,6 @@
 import type { Checkpoint, EditAction } from "@repo/session";
 import { captureFile, change, EditError } from "./patch.ts";
-import type { ToolWorkspace } from "./prepare.ts";
+import type { ToolWorkspace } from "./workspace.ts";
 
 export function prepareUndo(
   workspace: ToolWorkspace,
@@ -10,7 +10,9 @@ export function prepareUndo(
   const { action, undone } = checkpoint;
   if (action.workspace !== workspace.identity)
     throw new EditError("Conflict. Workspace identity changed.");
-  const selected = action.files.filter((file) => path === null || file.path === path);
+  const selected = action.files.filter(
+    (file) => (path === null || file.path === path) && checkpoint.completed.includes(file.path),
+  );
   if (!selected.length) throw new EditError("No edits for this file in the selected turn.");
   const files = selected
     .filter((file) => !undone.includes(file.path))

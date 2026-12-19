@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,6 +61,24 @@ async function fixture() {
     },
   };
 }
+function nextConversation(db: Database) {
+  const requestId = operationKeySchema.parse("new");
+  const next = commitCommand(db, {
+    key: requestId,
+    input: "/new",
+    execute: (state) => ({
+      state: { ...state, conversationId: crypto.randomUUID() },
+      events: [
+        { type: "started", command: "new", requestId, sequence: 1, version: 1 },
+        { type: "message", text: "New", requestId, sequence: 2, version: 1 },
+        { type: "finished", outcome: "success", exitCode: 0, requestId, sequence: 3, version: 1 },
+      ],
+    }),
+  });
+  if (next.kind !== "created") throw new Error(next.kind);
+  return next.state;
+}
+
 test("one turn owns the dispatch, ordered deltas recover after restart and never cross destinations", async () => {
   using f = await fixture();
   const { input, db } = f;
@@ -173,6 +192,7 @@ test("context steps share one parent, replay one verified answer and keep provid
   expect(contextHistory(reopened, { ...scope, destination: "other" })).toEqual([]);
   expect(approvePlan(reopened, scope.conversationId, run.turn.id)).toBe(false);
   expect(listUsage(reopened, scope.conversationId)).toHaveLength(2);
+  expect(beginContext(reopened, { ...context, state: nextConversation(db) }).kind).toBe("replay");
 });
 
 test("a proposal survives restart and remains bound to its Code conversation and request", async () => {
@@ -233,6 +253,10 @@ test("a proposal survives restart and remains bound to its Code conversation and
   });
   expect(readProposal(reopened, crypto.randomUUID(), callId)).toBeNull();
   expect(readProposal(reopened, conversationId, "other")).toBeNull();
+  const next = nextConversation(db);
+  expect(beginContext(reopened, { ...context, state: next }).kind).toBe("conflict");
+  expect(beginContext(reopened, context).kind).toBe("conflict");
+  expect(readProposal(reopened, next.conversationId, callId)).toBeNull();
   db.run(`UPDATE context_runs SET result=json_set(result,'$.edits[0].after','changed')`);
   expect(() => readProposal(reopened, conversationId, callId)).toThrow("receipt changed");
 });

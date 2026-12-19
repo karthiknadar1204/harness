@@ -1,6 +1,6 @@
 import { filterSecrets } from "@repo/policy";
 import { workspaceIdentity } from "@repo/workspace";
-import { snapshot, type ToolWorkspace } from "./prepare.ts";
+import { snapshot, type ToolWorkspace } from "./workspace.ts";
 
 export type Evidence = { path: string; start: number; end: number; version: string };
 export type InspectionResult = {

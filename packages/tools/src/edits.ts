@@ -1,7 +1,8 @@
 import type { Edit } from "@repo/contracts/generations";
 import { fingerprint } from "@repo/contracts/operations";
 import { decide } from "@repo/policy";
-import { type EditAction, readEdit, readProposal } from "@repo/session";
+import { closeEdit, type EditAction, readEdit, readProposal, recordDecision } from "@repo/session";
+import { lockWorkspace } from "@repo/workspace";
 import { applyEdits, type EditContext, reviewTargets } from "./apply.ts";
 import { fileDiff } from "./diff.ts";
 import { EditError, preparePatch } from "./patch.ts";
@@ -11,9 +12,13 @@ export type EditRequest =
   | { kind: "patch"; edits: Edit[] }
   | { kind: "proposal"; key: string }
   | { kind: "undo"; id: string | null; path: string | null }
+  | { kind: "keep" }
   | { kind: "resume"; id: string | null };
 
-function prepare(context: EditContext, request: EditRequest): EditAction {
+function prepare(
+  context: EditContext,
+  request: Exclude<EditRequest, { kind: "keep" }>,
+): EditAction {
   const { workspace, state, db } = context;
   const { conversationId } = state;
   if (!workspace.identity || decide(state.mode, "edit", false) !== "approve")
@@ -51,20 +56,60 @@ function prepare(context: EditContext, request: EditRequest): EditAction {
 function message(text: string) {
   return { kind: "edit", message: text } as const;
 }
+
+function keepCurrent(context: EditContext) {
+  const { db, state, workspace, signal } = context;
+  if (!workspace.identity || decide(state.mode, "edit", false) !== "approve")
+    throw new EditError("Denied. Use /mode code.");
+  const pending = readEdit(db, state.conversationId, null, "pending");
+  if (!pending) throw new EditError("No pending edits.");
+  const { action, completed } = pending;
+  if (workspace.identity !== action.workspace) throw new EditError("Conflict. Workspace changed.");
+  const lines = [
+    `Close unfinished action ${action.id}`,
+    "Keep all files exactly as they are. Skipped files will not be eligible for automatic undo.",
+    ...action.files.map(
+      (file) =>
+        `${completed.includes(file.path) ? "Completed" : "Skip unresolved"}  ${JSON.stringify(file.path)}`,
+    ),
+  ];
+  const perform = () => {
+    signal.throwIfAborted();
+    using _lock = lockWorkspace(workspace.root, action.workspace);
+    closeEdit(db, state, pending);
+    return "Kept current files. Unresolved changes skipped.";
+  };
+  return { lines, perform };
+}
+
+function reviewAction(context: EditContext, request: EditRequest) {
+  if (request.kind === "keep") return keepCurrent(context);
+  const action = prepare(context, request);
+  const resuming = request.kind === "resume";
+  const targets = reviewTargets(context, action, resuming);
+  const verb = action.undoOf ? "Undo" : "Apply";
+  const turn = action.undoOf ?? action.id;
+  const lines = [
+    `${resuming ? "Resume · " : ""}${verb} · ${turn}`,
+    ...targets.flatMap(({ file, installed }) =>
+      installed
+        ? [`Already written. Confirm receipt for ${JSON.stringify(file.path)}`]
+        : fileDiff(file),
+    ),
+  ];
+  function perform() {
+    applyEdits(context, action, targets, resuming);
+    const count = action.files.length;
+    return `${action.undoOf ? "Undone" : "Applied"} · Turn ${turn} · ${count} ${count === 1 ? "file" : "files"}. Review with /diff ${turn}.`;
+  }
+  return { lines, perform };
+}
+
 export function startEdit(context: EditContext, request: EditRequest) {
+  const { db, state, signal } = context;
+  const id = crypto.randomUUID();
   try {
-    const action = prepare(context, request);
-    const resuming = request.kind === "resume";
-    const targets = reviewTargets(context, action, resuming);
-    const verb = action.undoOf ? "Undo" : "Apply";
-    const lines = [
-      `${(resuming ? "Resume · " : "") + verb} · ${action.undoOf ?? action.id}`,
-      ...targets.flatMap(({ file, installed }) =>
-        installed
-          ? [`Already written. Confirm receipt for ${JSON.stringify(file.path)}`]
-          : fileDiff(file),
-      ),
-    ];
+    const { lines, perform } = reviewAction(context, request);
     if (Buffer.byteLength(lines.join("\n")) > 32768 || lines.length > 512)
       throw new EditError("Denied. The diff is too large to review. Split the change.");
     const review = {
@@ -79,19 +124,22 @@ export function startEdit(context: EditContext, request: EditRequest) {
     function respond(choice: "approve" | "deny" | "cancel") {
       if (settled) return message("Already reviewed.");
       settled = true;
-      if (choice === "cancel" || context.signal.aborted) return message("Cancelled.");
-      if (choice !== "approve" || fingerprint(review) !== digest)
-        return message("Denied. No files changed.");
       try {
-        applyEdits(context, action, targets, resuming);
-        return message(
-          (action.undoOf ? "Undone" : "Applied") +
-            " · Turn " +
-            (action.undoOf ?? action.id) +
-            " · " +
-            action.files.length +
-            " file(s). Review with /diff.",
-        );
+        const decision = recordDecision(db, () => ({
+          id,
+          state,
+          digest,
+          tool: "edit",
+          decision:
+            signal.aborted || choice === "cancel"
+              ? "cancelled"
+              : choice !== "approve" || fingerprint(review) !== digest
+                ? "denied"
+                : "approved",
+        }));
+        if (decision === "cancelled") return message("Cancelled.");
+        if (decision !== "approved") return message("Denied. No files changed.");
+        return message(perform());
       } catch (error) {
         return message(
           error instanceof EditError

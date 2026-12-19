@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { editsSchema, generationEventSchema } from "@repo/contracts/generations";
 import { fingerprint, retryWindowMs } from "@repo/contracts/operations";
 import { z } from "zod";
-import { activeCommandState } from "./commands.ts";
+import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
 import { claimTurn, type TurnInput } from "./generations.ts";
 import { type Attempt, finishAttempt, markExpired } from "./recover.ts";
@@ -48,14 +48,21 @@ export function beginContext(db: Database, input: TurnInput & { cwd: string }) {
     requireScope(db, "project");
     markExpired(db);
     const prior = db
-      .query<Saved & { digest: string; created_at: number }, [string]>(
-        "SELECT result,result_digest,digest,created_at FROM context_runs WHERE request_key=?",
+      .query<Saved & { digest: string; created_at: number; conversation_id: string }, [string]>(
+        "SELECT result,result_digest,digest,created_at,conversation_id FROM context_runs WHERE request_key=?",
       )
       .get(key);
     if (prior) {
       if (prior.digest !== digest) return { kind: "conflict" } as const;
       if (Date.now() - prior.created_at >= retryWindowMs) return { kind: "expired" } as const;
-      return { kind: "replay", result: parseResult(prior) } as const;
+      const result = parseResult(prior);
+      if (
+        result?.edits?.length &&
+        (prior.conversation_id !== conversationId ||
+          activeCommandState(db)?.conversationId !== conversationId)
+      )
+        return { kind: "conflict" } as const;
+      return { kind: "replay", result } as const;
     }
     if (
       db

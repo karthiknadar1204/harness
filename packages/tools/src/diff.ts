@@ -3,7 +3,7 @@ import type { EditFile } from "@repo/session";
 import { readEdit } from "@repo/session";
 import { structuredPatch } from "diff";
 import { captureFile, EditError } from "./patch.ts";
-import type { ToolWorkspace } from "./prepare.ts";
+import type { ToolWorkspace } from "./workspace.ts";
 
 function lineText(line: string) {
   return JSON.stringify(line)
@@ -37,28 +37,33 @@ export function editDiff(
   conversationId: string,
   id: string | null,
 ) {
-  const checkpoint = readEdit(db, conversationId, id, "turn");
+  const pending = readEdit(db, conversationId, null, "pending");
+  const checkpoint = readEdit(db, conversationId, id ?? pending?.action.undoOf ?? null, "turn");
   if (!checkpoint) return "No edits in this conversation for that selection.";
-  const { action, completed, undone } = checkpoint;
+  const { action, completed, undone, skipped } = checkpoint;
   if (action.workspace !== workspace.identity)
     throw new EditError("Conflict. Workspace identity changed.");
   const lines = [`Turn ${action.id}`];
-  const pending = readEdit(db, conversationId, null, "pending");
-  if (pending) lines.push(`Interrupted action. Review with /resume ${pending.action.id}`);
+  if (pending)
+    lines.push(`Interrupted action. Review with /resume ${pending.action.id} or /resume --keep`);
+  const patches: string[] = [];
   for (const file of action.files) {
+    const path = JSON.stringify(file.path);
+    const label = path.length > 224 ? `${path.slice(0, 216).toWellFormed()}…` : path;
     try {
       const current = captureFile(workspace, file.path);
-      const status = undone.includes(file.path)
-        ? "Undone"
-        : !completed.includes(file.path)
-          ? "Pending"
-          : current.text === file.after && current.mode === file.mode
-            ? "Applied"
-            : "Conflict. File changed after this edit.";
-      lines.push(status, ...fileDiff(file));
+      const applied = current.text === file.after && current.mode === file.mode;
+      let status = "Conflict";
+      if (skipped.includes(file.path)) status = "Skipped";
+      else if (undone.includes(file.path)) status = "Undone";
+      else if (completed.includes(file.path)) status = applied ? "Applied" : "Conflict";
+      else if (applied) status = "Pending receipt";
+      else if (current.text === file.before) status = "Pending";
+      lines.push(`${status}  ${label}`);
+      patches.push(...fileDiff(file));
     } catch {
-      lines.push("Conflict. Cannot safely display this file.");
+      lines.push(`Conflict  ${label} · Cannot safely display this file.`);
     }
   }
-  return lines.join("\n");
+  return [...lines, ...patches].join("\n");
 }

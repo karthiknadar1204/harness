@@ -1,5 +1,6 @@
 export {
   type Checkpoint,
+  closeEdit,
   commitEditFile,
   type EditAction,
   type EditFile,

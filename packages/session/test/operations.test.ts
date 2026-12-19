@@ -260,7 +260,7 @@ test("a v2 preference survives disconnect and simultaneous retries record the sa
 
   const pending = await openAccountJournal(settings);
   expect(pending.filename).toBe(path);
-  expect(pending.query("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+  expect(pending.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
   expect(readPending(pending, accountScope, id)).toMatchObject({
     key: preference.key,
     intent: { modelId: preference.modelId },

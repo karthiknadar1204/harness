@@ -4,8 +4,9 @@ import { filterSecrets } from "@repo/policy";
 import { readCommandState, recordDecision, type ToolDecision } from "@repo/session";
 import { runSandbox } from "@repo/workspace/sandbox";
 import { applyEdits, reviewTargets } from "./apply.ts";
-import { prepare, type ToolWorkspace } from "./prepare.ts";
+import { prepare } from "./prepare.ts";
 import { parseTool } from "./registry.ts";
+import type { ToolWorkspace } from "./workspace.ts";
 
 type ToolRequest = {
   db: Parameters<typeof recordDecision>[0];

@@ -3,9 +3,9 @@ import { z } from "zod";
 import { type InspectionResult, visiblePath } from "./evidence.ts";
 import { gitStatus } from "./git-status.ts";
 import { list } from "./list.ts";
-import type { ToolWorkspace } from "./prepare.ts";
 import { readRange } from "./read.ts";
 import { search } from "./search.ts";
+import type { ToolWorkspace } from "./workspace.ts";
 
 const path = z.string().min(1).max(1024).refine(visiblePath);
 const scope = z

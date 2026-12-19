@@ -1,7 +1,7 @@
 import { type Evidence, fits, result, source } from "./evidence.ts";
 import type { Inspection } from "./inspection.ts";
 import { directory, included } from "./list.ts";
-import type { ToolWorkspace } from "./prepare.ts";
+import type { ToolWorkspace } from "./workspace.ts";
 
 const maxDirectories = 32;
 const maxEntries = 512;
