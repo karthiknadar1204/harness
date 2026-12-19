@@ -116,7 +116,7 @@ function existing(db: Database, request: Operation): Claim | Collision | null {
   return { kind: "replay", receipt };
 }
 
-function insert(
+export function insert(
   db: Database,
   request: Operation,
   turn: Pick<Turn, "conversationId" | "turnId"> | null,

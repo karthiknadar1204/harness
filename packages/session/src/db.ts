@@ -7,6 +7,7 @@ import initial from "../migrations/0001.sql" with { type: "text" };
 import modelEvents from "../migrations/0002.sql" with { type: "text" };
 import commands from "../migrations/0003.sql" with { type: "text" };
 import decisions from "../migrations/0004.sql" with { type: "text" };
+import generations from "../migrations/0005.sql" with { type: "text" };
 import { markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
@@ -100,7 +101,7 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
   if (version === 0) {
     db.exec(initial);
     db.run("INSERT INTO journal_scope (id, digest, kind) VALUES (1, ?, ?)", [digest, kind]);
-  } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
+  } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) {
     throw new Error("Unsupported journal version. Check your Harness installation.");
   }
   const row = db
@@ -112,9 +113,10 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
     throw new Error("Journal scope does not match the selected account or workspace.");
   if (version < 2) db.exec(modelEvents);
   if (version < 3) db.exec(commands);
-  if (version < 4) {
-    db.exec(decisions);
-    db.exec("PRAGMA user_version = 4");
+  if (version < 4) db.exec(decisions);
+  if (version < 5) {
+    db.exec(generations);
+    db.exec("PRAGMA user_version = 5");
   }
 }
 

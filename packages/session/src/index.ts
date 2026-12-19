@@ -2,6 +2,12 @@ export { commitCommand, readCommandState, recentInputs } from "./commands.ts";
 export { type AccountScope, openAccountJournal, openJournal } from "./db.ts";
 export { recordDecision, type ToolDecision } from "./decisions.ts";
 export { listEvents } from "./events.ts";
+export {
+  beginGeneration,
+  type Connection,
+  type GenerationInput,
+  type GenerationLease,
+} from "./generations.ts";
 export { listModelChanges, readTurnModel, type TurnModels } from "./model-events.ts";
 export {
   acknowledgePreference,
@@ -22,3 +28,10 @@ export {
   startAttempt,
   startStep,
 } from "./recover.ts";
+export {
+  appendGeneration,
+  listUsage,
+  readGeneration,
+  reconcileUsage,
+  suspendGeneration,
+} from "./usage.ts";

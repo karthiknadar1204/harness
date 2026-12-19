@@ -1,0 +1,217 @@
+import type { Database } from "bun:sqlite";
+import {
+  type GenerationEvent,
+  type GenerationStatus,
+  generationEventSchema,
+  generationStatusSchema,
+} from "@repo/contracts/generations";
+import { fingerprint, type OperationKey, type OperationStatus } from "@repo/contracts/operations";
+import { requireScope } from "./db.ts";
+import type { Connection, GenerationLease } from "./generations.ts";
+import { finishAttempt, reconcileAttempt } from "./recover.ts";
+import { immediate } from "./transaction.ts";
+
+type Row = {
+  callId: string;
+  modelId: string;
+  provider: string;
+  connection: Connection;
+  purpose: string;
+  generationId: string | null;
+  usage: string | null;
+  status: OperationStatus;
+  remoteStatus: OperationStatus | null;
+  createdAt: number;
+  updatedAt: number;
+};
+const projection = `SELECT g.call_id AS callId,g.model_id AS modelId,g.provider,g.connection,g.purpose,g.generation_id AS generationId,
+ g.usage,o.status,g.remote_status AS remoteStatus,g.created_at AS createdAt,g.updated_at AS updatedAt
+ FROM generations g JOIN operations o ON o.id=g.step_operation`;
+function usage(row: Row) {
+  const { connection, remoteStatus, ...fields } = row;
+  return {
+    ...generationStatusSchema.parse({
+      ...fields,
+      status: remoteStatus ?? row.status,
+      usage: row.usage ? JSON.parse(row.usage) : null,
+    }),
+    connection,
+  };
+}
+export function listUsage(db: Database, conversationId: string) {
+  requireScope(db, "project");
+  return db
+    .query<Row, [string]>(
+      `${projection} WHERE g.conversation_id=? ORDER BY g.created_at DESC LIMIT 100`,
+    )
+    .all(conversationId)
+    .map(usage);
+}
+
+export function readGeneration(db: Database, id: OperationKey) {
+  requireScope(db, "project");
+  const row = db.query<Row, [string]>(`${projection} WHERE g.call_id=?`).get(id);
+  if (!row) return null;
+  const rows = db
+    .query<{ event: string; digest: string }, [string]>(
+      "SELECT event,digest FROM generation_events WHERE call_id=? ORDER BY sequence",
+    )
+    .all(id);
+  const events = rows.map(({ event, digest }, index) => {
+    const parsed = generationEventSchema.parse(JSON.parse(event));
+    if (parsed.seq !== index + 1 || parsed.callId !== id || fingerprint(parsed) !== digest)
+      throw new Error("Corrupt generation event.");
+    return parsed;
+  });
+  const step = db
+    .query<{ digest: string }, [string]>(
+      "SELECT o.fingerprint AS digest FROM operations o JOIN generations g ON g.step_operation=o.id WHERE g.call_id=?",
+    )
+    .get(id);
+  if (!step) throw new Error("Missing model call.");
+  return { events, receipt: usage(row), status: row.status, digest: step.digest };
+}
+
+function finish(
+  db: Database,
+  lease: GenerationLease,
+  outcome: Parameters<typeof finishAttempt>[2],
+) {
+  for (const claim of [lease.step, lease.turn]) {
+    if (!finishAttempt(db, claim, outcome)) throw new Error("Model call lease expired.");
+  }
+}
+
+export function suspendGeneration(db: Database, lease: GenerationLease) {
+  immediate(db, () => finish(db, lease, { status: "uncertain" }));
+}
+
+function resolve(
+  db: Database,
+  id: string,
+  evidenceId: string,
+  outcome: "succeeded" | "cancelled" | "failed",
+) {
+  const row = db
+    .query<{ attempt: number }, [string]>(
+      "SELECT attempt FROM operations WHERE id=? AND status='uncertain'",
+    )
+    .get(id);
+  if (!row) return;
+  const evidence =
+    outcome === "succeeded"
+      ? { status: outcome, evidenceId, resultId: evidenceId }
+      : { status: outcome, evidenceId };
+  if (!reconcileAttempt(db, { id, attempt: row.attempt }, evidence))
+    throw new Error("Cannot reconcile model call.");
+}
+export function reconcileUsage(db: Database, receipt: GenerationStatus) {
+  const status = generationStatusSchema.parse(receipt);
+  return immediate(db, () => {
+    const row = db
+      .query<
+        { step: string; turn: string; generationId: string | null },
+        [string, string, string]
+      >(`
+  SELECT step_operation AS step,turn_operation AS turn,generation_id AS generationId
+  FROM generations WHERE call_id=? AND model_id=? AND purpose=? AND connection='managed'`)
+      .get(status.callId, status.modelId, status.purpose);
+    if (!row || (row.generationId && status.generationId !== row.generationId)) return false;
+    db.run(
+      `UPDATE generations SET remote_status=?,provider=?,generation_id=COALESCE(?,generation_id),usage=COALESCE(?,usage),updated_at=?
+  WHERE call_id=?`,
+      [
+        status.status,
+        status.provider,
+        status.generationId,
+        status.usage ? JSON.stringify(status.usage) : null,
+        Date.now(),
+        status.callId,
+      ],
+    );
+    if (
+      status.status === "succeeded" ||
+      status.status === "failed" ||
+      status.status === "cancelled"
+    ) {
+      resolve(db, row.step, status.callId, status.status);
+      resolve(db, row.turn, status.callId, status.status);
+    }
+    return true;
+  });
+}
+
+export function appendGeneration(
+  db: Database,
+  lease: GenerationLease | null,
+  value: GenerationEvent,
+) {
+  const event = generationEventSchema.parse(value);
+  const { callId, seq } = event;
+  const data = JSON.stringify(event);
+  immediate(db, () => {
+    const row = db
+      .query<
+        {
+          seq: number;
+          bytes: number;
+          status: string;
+          step: string;
+          turn: string;
+          owner: string | null;
+          deadline: number | null;
+          connection: string;
+        },
+        [string]
+      >(`
+  SELECT g.last_seq AS seq,g.output_bytes AS bytes,o.status,g.step_operation AS step,g.turn_operation AS turn,o.lease_token AS owner,o.lease_until AS deadline,g.connection
+  FROM generations g JOIN operations o ON o.id=g.step_operation WHERE g.call_id=?`)
+      .get(callId);
+    if (!row || seq !== row.seq + 1 || seq > 16384 || row.bytes + Buffer.byteLength(data) > 2097152)
+      throw new Error("Invalid generation sequence or size.");
+    if (lease) {
+      if (
+        lease.callId !== callId ||
+        row.step !== lease.step.id ||
+        row.turn !== lease.turn.id ||
+        row.owner !== lease.step.token ||
+        !row.deadline ||
+        row.deadline <= Date.now()
+      )
+        throw new Error("Stale generation writer.");
+    } else if (row.connection !== "managed" || row.status !== "uncertain")
+      throw new Error("This generation cannot be reattached.");
+    if (
+      (seq === 1 && event.type !== "start" && event.type !== "error") ||
+      (seq > 1 && event.type === "start")
+    )
+      throw new Error("Invalid stream start.");
+    db.run("INSERT INTO generation_events VALUES(?,?,?,?)", [
+      callId,
+      seq,
+      data,
+      fingerprint(event),
+    ]);
+    db.run(
+      `UPDATE generations SET last_seq=?,output_bytes=output_bytes+?,generation_id=COALESCE(?,generation_id),usage=COALESCE(?,usage),updated_at=? WHERE call_id=?`,
+      [
+        seq,
+        Buffer.byteLength(data),
+        event.type === "provider" ? event.generationId : null,
+        event.type === "finish" ? JSON.stringify(event.usage) : null,
+        Date.now(),
+        callId,
+      ],
+    );
+    if (event.type === "finish" || event.type === "error") {
+      const status =
+        event.type === "finish" ? "succeeded" : event.code === "cancelled" ? "cancelled" : "failed";
+      if (lease)
+        finish(db, lease, status === "succeeded" ? { status, resultId: callId } : { status });
+      else {
+        resolve(db, row.step, callId, status);
+        resolve(db, row.turn, callId, status);
+      }
+    }
+  });
+}
