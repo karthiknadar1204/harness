@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { type Catalogue, type ModelId, modelSelectionSchema } from "@repo/contracts/models";
 import { fingerprint, type JournalScope } from "@repo/contracts/operations";
 import { type ModelDefaults, selectModel } from "@repo/models";
-import { activeCommandState } from "./commands.ts";
+import { readCommandModel } from "./commands.ts";
 
 export type TurnModels = ModelDefaults & {
   scope: Extract<JournalScope, { kind: "project" }>;
@@ -43,8 +43,7 @@ export function planTurn(
   explicit: ModelId | null,
 ) {
   const previous = conversationModel(db, conversationId);
-  const active = activeCommandState(db);
-  const manual = active?.conversationId === conversationId ? active.modelId : null;
+  const manual = readCommandModel(db, conversationId);
   const selection = selectModel({
     ...models,
     explicit,

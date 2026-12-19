@@ -27,14 +27,10 @@ type Result =
   { kind: "created" | "replay"; events: CommandEvents } | { kind: "expired" | "conflict" };
 
 type SavedInput = { input: string; fingerprint: string };
-type SavedRun = SavedInput & {
-  checkpoint: string;
-  events: string;
-  digest: string;
-  createdAt: number;
-};
+type SavedResult = { checkpoint: string; events: string; digest: string };
+type SavedRun = SavedInput & SavedResult & { createdAt: number };
 
-export function activeCommandState(db: Database) {
+function activeCommandState(db: Database) {
   const row = db
     .query<CommandState & { digest: string }, []>(`
       SELECT conversation_id AS conversationId, mode, model_id AS modelId, digest
@@ -88,6 +84,28 @@ function validatedEvents(key: OperationKey, value: unknown) {
   return events;
 }
 
+function verifyCommandResult({ checkpoint, events, digest }: SavedResult) {
+  if (fingerprint({ checkpoint, events }) !== digest)
+    throw new Error("The saved command result has changed.");
+}
+
+export function readCommandModel(db: Database, conversationId: string) {
+  const active = activeCommandState(db);
+  if (active?.conversationId === conversationId) return active.modelId;
+  const row = db
+    .query<SavedResult, [string]>(`
+      SELECT checkpoint,events,digest FROM command_runs
+      WHERE conversation_id=? ORDER BY id DESC LIMIT 1
+    `)
+    .get(conversationId);
+  if (!row) return null;
+  verifyCommandResult(row);
+  const state = commandStateSchema.parse(JSON.parse(row.checkpoint));
+  if (state.conversationId !== conversationId)
+    throw new Error("The saved command state belongs to another conversation.");
+  return state.modelId;
+}
+
 function existing(db: Database, key: OperationKey, input: string): Result | null {
   const row = db
     .query<SavedRun, [string]>(`
@@ -98,10 +116,8 @@ function existing(db: Database, key: OperationKey, input: string): Result | null
   if (!row) return null;
   if (Date.now() - row.createdAt >= retryWindowMs) return { kind: "expired" };
   if (readInput(row) !== input) return { kind: "conflict" };
-  const { checkpoint, events, digest } = row;
-  if (fingerprint({ checkpoint, events }) !== digest)
-    throw new Error("The saved command result has changed.");
-  return { kind: "replay", events: validatedEvents(key, JSON.parse(events)) };
+  verifyCommandResult(row);
+  return { kind: "replay", events: validatedEvents(key, JSON.parse(row.events)) };
 }
 
 export function commitCommand(db: Database, request: Request): Result {

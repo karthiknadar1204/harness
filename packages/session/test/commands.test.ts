@@ -281,3 +281,71 @@ test("an active manual model applies only to that conversation and retains accur
   if (unrelated.kind !== "created") throw new Error(unrelated.kind);
   expect(unrelated.selection).toMatchObject({ source: "profile", model: { id: profile } });
 });
+
+test("queue honours the previous conversation's last manual choice after /new and restart", async () => {
+  const settings = fixture();
+  const db = await openJournal(settings);
+  const { conversationId } = readCommandState(db);
+  const status = request("status", "/status", "status", (state) => state);
+  commitCommand(db, status);
+  commitCommand(db, select);
+  commitCommand(db, next);
+  db.close();
+
+  using reopened = await openJournal(settings);
+  const active = readCommandState(reopened);
+  const profile = modelIdSchema.parse("openai/gpt-5-mini");
+  const models = {
+    scope,
+    profile,
+    catalogue: bundledCatalogue(),
+    allowedModels: null,
+    account: null,
+  };
+  const intent = { mode: "ask", conversationId, taskId: null, prompt: "Resume" } as const;
+  const restricted = { ...models, allowedModels: new Set([profile]) };
+  expect(() => submitTurn(reopened, restricted, { key, intent })).toThrow("restricted");
+  const resumed = submitTurn(reopened, models, { key, intent });
+  if (resumed.kind !== "created") throw new Error(resumed.kind);
+  expect(resumed.selection).toMatchObject({ source: "conversation", model: { id: model } });
+  expect(cancelOperation(reopened, resumed.receipt.id)).toBe(true);
+  const override = submitTurn(reopened, restricted, {
+    key: operationKeySchema.parse("override"),
+    intent: { ...intent, modelId: profile },
+  });
+  if (override.kind !== "created") throw new Error(override.kind);
+  expect(override.selection).toMatchObject({ source: "explicit", model: { id: profile } });
+  expect(readCommandState(reopened)).toEqual(active);
+  const current = submitTurn(reopened, models, {
+    key: operationKeySchema.parse("current"),
+    intent: { ...intent, conversationId: active.conversationId },
+  });
+  if (current.kind !== "created") throw new Error(current.kind);
+  expect(current.selection).toMatchObject({ source: "profile", model: { id: profile } });
+});
+
+test("queue rejects an edited or misplaced checkpoint without creating a turn", async () => {
+  using db = await openJournal(fixture());
+  const { conversationId } = readCommandState(db);
+  commitCommand(db, select);
+  commitCommand(db, next);
+  const models = {
+    scope,
+    profile: null,
+    catalogue: bundledCatalogue(),
+    allowedModels: null,
+    account: null,
+  };
+  const intent = { mode: "ask", conversationId, taskId: null, prompt: "Resume" } as const;
+  db.run("UPDATE command_runs SET conversation_id=? WHERE request_key=?", [
+    conversationId,
+    next.key,
+  ]);
+  expect(() => submitTurn(db, models, { key, intent })).toThrow("another conversation");
+  db.run(
+    "UPDATE command_runs SET checkpoint=json_set(checkpoint,'$.modelId',?) WHERE request_key=?",
+    [model, next.key],
+  );
+  expect(() => submitTurn(db, models, { key, intent })).toThrow("changed");
+  expect(db.query("SELECT * FROM turns").all()).toEqual([]);
+});

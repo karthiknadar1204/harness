@@ -11,7 +11,7 @@ export const warning = style(33);
 export const emphasis = style(1);
 
 export function safeText(text: string) {
-  return text.split("\n").map(printable).join("\n");
+  return text.replace(/[^\n\p{Join_Control}]+/gu, printable);
 }
 
 export function promptEditor(tui: TUI, history: string[], submit: (input: string) => void) {

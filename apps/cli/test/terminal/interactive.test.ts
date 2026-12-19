@@ -119,7 +119,7 @@ test("local commands still work when the picker contains only retired models", (
 test("the editor preserves Unicode, pasted lines and history through a resize", () => {
   using terminal = terminalFixture();
   const { repo, interactive, commands } = terminal;
-  const paste = "Check 消費税\n/exit\nRévision 🦀";
+  const paste = "Check 消費税\n/exit\nRévision 🦀 👩‍💻 می\u200cخواهم";
   const result = interactive(
     repo,
     [],
@@ -139,12 +139,46 @@ test("the editor preserves Unicode, pasted lines and history through a resize", 
     ],
   );
   expect(result.code).toBe(0);
+  const reopened = interactive(
+    repo,
+    [],
+    [
+      { send: "\x1b[A" },
+      { expect: "👩‍💻 می\u200cخواهم" },
+      { send: "\r" },
+      { expect: "Inference unavailable" },
+      ...exit,
+    ],
+  );
+  expect(reopened.code).toBe(0);
   expect(commands().map(({ input }) => input)).toEqual([
     "First line\nSecond line",
     `${paste} please`,
     `${paste} please`,
     "/exit",
+    `${paste} please`,
+    "/exit",
   ]);
+});
+
+test("recalled prompts escape terminal and bidirectional controls", () => {
+  using terminal = terminalFixture();
+  const { repo, launch, interactive } = terminal;
+  const input = "Test 👩‍💻 \x1b[31m \u202equoted";
+  expect(launch(repo, ["exec", "--trust-root", repo, input], null).code).toBe(3);
+  const recalled = interactive(
+    repo,
+    [],
+    [
+      { send: "\x1b[A" },
+      { expect: "Test 👩‍💻 \\u{1b}[31m \\u{202e}quoted" },
+      { send: "\x03" },
+      { expect: "Cancelled." },
+      ...exit,
+    ],
+  );
+  expect(recalled.code).toBe(0);
+  expect(recalled.text).not.toContain(input);
 });
 
 test("Ctrl+C clears an unfinished prompt and Ctrl+D exits an empty editor", () => {
