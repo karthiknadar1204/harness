@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -16,6 +17,8 @@ import {
   type GitStatus,
   getGitStatus,
   registerWorkspace,
+  replaceWorkspaceFile,
+  workspaceSnapshot,
 } from "../src/index.ts";
 
 const directories: string[] = [];
@@ -128,6 +131,62 @@ test("a linked worktree retains its own root, branch and changes", async () => {
     branch: "main",
     hasChanges: false,
   });
+  expect(workspaceSnapshot(linked, "file", 20).git).toMatch(/^\?\?:/);
+  expect(workspaceSnapshot(root, "file", 20).text).toBeNull();
+});
+
+test("literal checkpoint paths retain staged, unstaged and untracked work without touching the index", () => {
+  const root = repository();
+  const name = "[a] note.txt";
+  const path = join(root, name);
+  const other = join(root, "a note.txt");
+  const index = () => readFileSync(join(root, ".git/index"));
+  const snapshot = () => workspaceSnapshot(root, name, 65536);
+  writeFileSync(path, "base\n", { mode: 0o600 });
+  writeFileSync(other, "unrelated");
+  expect(snapshot().git).toMatch(/^\?\?:/);
+  git(root, "add", ".");
+  expect(snapshot().git).toMatch(/^A\.:/);
+  git(root, "commit", "-m", "Initial");
+  expect(snapshot().git).toMatch(/^\.\.:/);
+  writeFileSync(path, "staged\n");
+  const unstaged = snapshot();
+  expect(unstaged.git).toMatch(/^\.M:/);
+  git(root, "add", ".");
+  const staged = snapshot();
+  expect(staged.git).toMatch(/^M\.:/);
+  expect(staged.version).toBe(unstaged.version);
+  expect(staged.git.split(":")[1]).not.toBe(unstaged.git.split(":")[1]);
+  writeFileSync(path, "staged\nunstaged\n");
+  writeFileSync(other, "unrelated changes");
+  writeFileSync(join(root, "untracked"), "untracked");
+  const before = index();
+  const current = snapshot();
+  expect(current.git).toMatch(/^MM:/);
+  expect(current.git.split(":")[1]).toBe(staged.git.split(":")[1]);
+  if (current.mode === null || current.text === null) throw new Error("Missing checkpoint");
+  replaceWorkspaceFile(root, name, current.version, `${current.text}patch\n`, current.mode);
+  const after = snapshot();
+  expect(after.text).toBe("staged\nunstaged\npatch\n");
+  expect(after.git).toBe(current.git);
+  replaceWorkspaceFile(root, name, after.version, current.text, current.mode);
+  expect(snapshot().text).toBe(current.text);
+  expect(readFileSync(other, "utf8")).toBe("unrelated changes");
+  expect(readFileSync(join(root, "untracked"), "utf8")).toBe("untracked");
+  expect(index()).toEqual(before);
+});
+
+test("snapshots reject nested repositories, ignored files and hidden index changes", () => {
+  const root = repository();
+  writeFileSync(join(root, "tracked"), "tracked");
+  git(root, "add", "tracked");
+  git(root, "update-index", "--assume-unchanged", "tracked");
+  expect(() => workspaceSnapshot(root, "tracked", 32)).toThrow("index");
+  git(root, "init", "nested");
+  expect(() => workspaceSnapshot(root, "nested/file", 32)).toThrow("Nested");
+  writeFileSync(join(root, ".gitignore"), "local\n");
+  writeFileSync(join(root, "local"), "ignored");
+  expect(() => workspaceSnapshot(root, "local", 32)).toThrow("Ignored");
 });
 
 test("reports unknown if the accepted repository disappears", async () => {
@@ -194,6 +253,7 @@ test("automatic status declines repository commands, includes and lazy fetches",
   ] as const) {
     git(root, "config", key, value);
     expect(await getGitStatus(workspace)).toEqual({ kind: "unknown" });
+    expect(() => workspaceSnapshot(root, "file.txt", 64)).toThrow("Unsafe Git");
     expect(existsSync(join(root, "status-filter-ran"))).toBe(false);
     git(root, "config", "--unset", key);
   }

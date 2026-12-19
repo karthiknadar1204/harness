@@ -2,30 +2,32 @@ import { devNull } from "node:os";
 import { dirname } from "node:path";
 import type { GitStatus, Workspace } from "./types.ts";
 
-async function git(root: string, ...args: string[]) {
-  const child = Bun.spawn(
-    ["git", "-c", "core.fsmonitor=false", "-c", `core.hooksPath=${devNull}`, ...args],
-    {
-      cwd: root,
-      env: {
-        PATH: process.env.PATH,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: devNull,
-        GIT_ATTR_NOSYSTEM: "1",
-        GIT_NO_LAZY_FETCH: "1",
-        GIT_ALLOW_PROTOCOL: "",
-        GIT_CEILING_DIRECTORIES: dirname(root),
-        GIT_OPTIONAL_LOCKS: "0",
-        GIT_TERMINAL_PROMPT: "0",
-      },
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 5000,
-      killSignal: "SIGKILL",
-      maxBuffer: 4 * 1024 * 1024,
+export function gitCommand(root: string, args: string[]) {
+  return {
+    cmd: ["git", "-c", "core.fsmonitor=false", "-c", `core.hooksPath=${devNull}`, ...args],
+    cwd: root,
+    env: {
+      PATH: process.env.PATH,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: devNull,
+      GIT_ATTR_NOSYSTEM: "1",
+      GIT_NO_LAZY_FETCH: "1",
+      GIT_ALLOW_PROTOCOL: "",
+      GIT_CEILING_DIRECTORIES: dirname(root),
+      GIT_OPTIONAL_LOCKS: "0",
+      GIT_TERMINAL_PROMPT: "0",
     },
-  );
+    stdin: "ignore" as const,
+    stdout: "pipe" as const,
+    stderr: "pipe" as const,
+    timeout: 5000,
+    killSignal: "SIGKILL" as const,
+    maxBuffer: 4 * 1024 * 1024,
+  };
+}
+
+async function git(root: string, ...args: string[]) {
+  const child = Bun.spawn(gitCommand(root, args));
   const [code, output, errors] = await Promise.all([
     child.exited,
     child.stdout.text(),
@@ -34,8 +36,7 @@ async function git(root: string, ...args: string[]) {
   return code === 0 && !errors ? output : null;
 }
 
-async function safeStatusConfig(root: string) {
-  const keys = await git(root, "config", "--no-includes", "--null", "--name-only", "--list");
+export function safeStatusConfig(keys: string | null) {
   if (!keys) return false;
   return !keys
     .split("\0")
@@ -55,7 +56,8 @@ export async function getGitStatus(workspace: Workspace): Promise<GitStatus> {
     const checkout = await git(root, "rev-parse", "--show-toplevel");
     if (checkout?.replace(/\r?\n$/, "") !== root) return { kind: "unknown" };
 
-    if (!(await safeStatusConfig(root))) return { kind: "unknown" };
+    const keys = await git(root, "config", "--no-includes", "--null", "--name-only", "--list");
+    if (!safeStatusConfig(keys)) return { kind: "unknown" };
     const output = await git(
       root,
       "status",

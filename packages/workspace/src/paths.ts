@@ -51,7 +51,7 @@ function revision(stats: BigIntStats) {
   return [identity(stats), stats.ctimeNs, stats.mtimeNs, stats.size, stats.nlink].join(":");
 }
 
-function requireCurrent(path: string, fd: number) {
+export function requireCurrent(path: string, fd: number) {
   const actual = fstatSync(fd, { bigint: true });
   const listed = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (!listed || revision(listed) !== revision(actual) || realpathSync.native(path) !== path)
@@ -59,7 +59,7 @@ function requireCurrent(path: string, fd: number) {
   return actual;
 }
 
-function openDirectory(root: string, folders: string[]) {
+export function openDirectory(root: string, folders: string[]) {
   if (root === "/" || root.includes("\0") || !root.isWellFormed() || resolve(root) !== root) {
     throw new Error("Expected a canonical workspace directory.");
   }
@@ -140,7 +140,7 @@ export function listWorkspaceDirectory(root: string, path: string, limit: number
   return { entries, truncated };
 }
 
-function openParent(root: string, path: string) {
+export function openParent(root: string, path: string) {
   const { parts, name } = relativeParts(path);
   const folder = openDirectory(root, parts.slice(0, -1));
   return {
@@ -151,7 +151,7 @@ function openParent(root: string, path: string) {
   };
 }
 
-function requireRegular(stats: BigIntStats, device: bigint) {
+export function requireRegular(stats: BigIntStats, device: bigint) {
   if (!stats.isFile() || stats.nlink !== 1n || stats.dev !== device)
     throw new Error("Expected a regular file with a single link.");
 }
@@ -164,7 +164,8 @@ function entry(parent: ReturnType<typeof openParent>) {
   return stats;
 }
 
-function readEntry(root: string, path: string, maxBytes: number) {
+export function readEntry(root: string, path: string, maxBytes: number) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error("Invalid read limit.");
   using parent = openParent(root, path);
   const initial = entry(parent);
   if (!initial) return null;
@@ -185,23 +186,26 @@ function readEntry(root: string, path: string, maxBytes: number) {
       throw new Error("File changed during read.");
     if (data.includes(0)) throw new Error("Binary input is unavailable.");
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
-    return { text, version: digest(parent.rootId, path, revision(before), text) };
+    return { text, version: digest(parent.rootId, path, revision(before), text), stat: before };
   } finally {
     closeSync(fd);
   }
 }
 
 export function readWorkspaceFile(root: string, path: string, maxBytes: number) {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error("Invalid read limit.");
   try {
     const entry = readEntry(root, path, maxBytes);
-    if (entry) return entry;
+    if (entry) return { text: entry.text, version: entry.version };
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT")
       throw new Error("Workspace path changed during read.");
     throw error;
   }
   throw Object.assign(new Error("Workspace file not found."), { code: "ENOENT" });
+}
+
+export function createAt(parent: number, name: string) {
+  return openAt(parent, name, create);
 }
 
 export function inspectNewFile(root: string, path: string) {
@@ -220,7 +224,7 @@ export function createWorkspaceFile(
   using parent = openParent(root, path);
   if (parent.approval !== expectedParent) throw new Error("The approved workspace target changed.");
   if (entry(parent)) throw new Error("File already exists.");
-  const fd = openAt(parent.fd, parent.name, create);
+  const fd = createAt(parent.fd, parent.name);
   try {
     requireRegular(requireCurrent(parent.target, fd), parent.device);
     fchmodSync(fd, 0o600);
