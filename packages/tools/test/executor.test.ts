@@ -13,9 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CommandState } from "@repo/contracts/events";
 import { operationKeySchema } from "@repo/contracts/operations";
-import { commitCommand, openJournal, readCommandState } from "@repo/session";
+import { commitCommand, openJournal, pendingRun, readCommandState, readLog } from "@repo/session";
 import { workspaceIdentity } from "@repo/workspace";
-import { startTool } from "../src/index.ts";
+import { executeCheck, startTool } from "../src/index.ts";
 
 async function fixture() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "harness-tools-")));
@@ -213,9 +213,25 @@ test("a selected script receives only its approved files and never dispatches tw
   const request = t.request({ ...version, args: ["./check.ts"], files: ["check.ts", "input.txt"] });
   const launch = startTool(request);
   if (launch.kind !== "review") throw new Error(launch.kind);
-  const result = await launch.respond("approve");
+  const waiting = launch.respond("approve");
+  const { conversationId } = request.state;
+  expect(pendingRun(t.db, conversationId)).toBe(request.id);
+  expect(readLog(t.db, conversationId, null, 1)).toContain("Running");
+  const result = await waiting;
+  expect(pendingRun(t.db, conversationId)).toBeNull();
+  const log = readLog(t.db, conversationId, request.id, 1);
+  expect(log).toContain("bun ./check.ts");
+  expect(log).toContain("input.txt");
+  expect(log).not.toContain("not selected");
+  expect(log).not.toContain("masked");
+  expect(log).not.toContain("Bun.file");
+  expect(JSON.stringify(t.db.query("SELECT * FROM process_runs").all())).not.toContain("masked");
   if (result.kind !== "unavailable") {
+    expect(log).toContain("selected false");
+    expect(log).toContain("[REDACTED]");
     expect(result).toMatchObject({
+      id: request.id,
+      signal: null,
       kind: "completed",
       exitCode: 0,
       stdout: "selected false\n",
@@ -268,3 +284,81 @@ test("the final policy check follows a wait for the journal writer", async () =>
     await writer.exited;
   }
 });
+
+test("isolated verification records limits, signal, sanitized diagnostics and retrievable output", async () => {
+  using t = await fixture();
+  t.mode("code");
+  const state = readCommandState(t.db);
+  const { conversationId } = state;
+  const base = {
+    db: t.db,
+    state,
+    signal: t.abort.signal,
+    command: "bun",
+    args: ["test", "./price.test.ts"],
+    origin: "baseline" as const,
+    timeoutMs: 5000,
+    maxOutputBytes: 4096,
+  };
+  function files(text: string) {
+    return [
+      { path: "money.ts", text: "export const price=5;" },
+      { path: "price.test.ts", text },
+    ];
+  }
+  await expect(executeCheck({ ...base, args: ["-e", "exit(1)"], files: [] })).rejects.toThrow();
+  await expect(
+    executeCheck({ ...base, args: ["./price.test.ts"], files: files("") }),
+  ).rejects.toThrow();
+  expect(() => readLog(t.db, conversationId, null, 1)).toThrow();
+  const launch = executeCheck({
+    ...base,
+    files: files(`
+    import { test, expect } from "bun:test";
+    import { price } from "./money.ts";
+    test("cents", () => {
+      console.log("visible");
+      console.error("API"+String.fromCharCode(27)+"[31m_KEY=example");
+      expect(price).toBe(6);
+    });
+  `),
+  });
+  const id = pendingRun(t.db, conversationId);
+  if (!id) throw new Error("Missing pre-dispatch record.");
+  const repeat = await executeCheck({ ...base, files: files("") });
+  expect(repeat).toMatchObject({ kind: "interrupted", id });
+  expect(repeat.stderr).toContain("/logs");
+  const failed = await launch;
+  expect(failed.id).toBe(id);
+  expect(pendingRun(t.db, conversationId)).toBeNull();
+  const log = readLog(t.db, conversationId, id, 1);
+  expect(log).toContain("baseline");
+  expect(log).toContain("bun test ./price.test.ts");
+  expect(log).toContain("money.ts");
+  if (failed.kind === "unavailable") return;
+  expect(failed).toMatchObject({ kind: "completed", exitCode: 1 });
+  expect(log).toContain("visible");
+  expect(log).toContain("[REDACTED]");
+  expect(log).not.toContain("_KEY=example");
+  expect(log).not.toContain("expect(price)");
+  expect(log).toContain("Expected: 6");
+  expect(log).not.toContain("\x1b");
+  const timeout = await executeCheck({
+    ...base,
+    origin: "candidate",
+    timeoutMs: 800,
+    files: files("await Bun.sleep(4000)"),
+  });
+  expect(timeout).toMatchObject({ kind: "timeout", exitCode: null, signal: "SIGKILL" });
+  expect(timeout.durationMs).toBeGreaterThanOrEqual(750);
+  expect(readLog(t.db, conversationId, null, 1)).toContain("signal SIGKILL");
+  expect(readLog(t.db, conversationId, null, 1)).toContain("candidate");
+  const noisy = await executeCheck({ ...base, files: files('console.log("😀".repeat(5000));') });
+  expect(noisy.kind).toBe("output-limit");
+  expect(Buffer.byteLength(noisy.stdout) + Buffer.byteLength(noisy.stderr)).toBeLessThanOrEqual(
+    base.maxOutputBytes,
+  );
+  expect((noisy.stdout + noisy.stderr).isWellFormed()).toBeTrue();
+  expect(readLog(t.db, conversationId, noisy.id, 1)).toContain("output-limit");
+  expect(readLog(t.db, conversationId, id, 1)).toBe(log);
+}, 45000);

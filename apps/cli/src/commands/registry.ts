@@ -16,6 +16,7 @@ import { cacheDirectory } from "@repo/models/catalogue";
 import {
   commitCommand,
   openJournal,
+  pendingRun,
   readCommandState,
   readEdit,
   readProposal,
@@ -26,6 +27,7 @@ import { registerWorkspace, type Workspace } from "@repo/workspace";
 import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
 import { contextCommand } from "../terminal/references.ts";
+import { artifactCommand } from "./artifacts.ts";
 import { diffCommand } from "./edits.ts";
 import { type ProviderChoice, resolveProvider } from "./provider.ts";
 import { localTools, toolName } from "./tools.ts";
@@ -107,6 +109,14 @@ export async function openController({
                 "Conversation changed in another terminal. Review before submitting again.",
               );
             }
+            if (input.trim() === "/new" && pendingRun(db, state.conversationId))
+              return {
+                state,
+                events: failedCommand(
+                  key,
+                  "Unfinished command. Inspect /logs before starting a new conversation.",
+                ),
+              };
             if (input.trim() === "/new" && readEdit(db, state.conversationId, null, "pending"))
               return {
                 state,
@@ -117,6 +127,8 @@ export async function openController({
               };
             if (/^\/diff(?:\s|$)/.test(input.trim()))
               return { state, events: diffCommand(db, tools, state, input, key) };
+            if (/^\/(logs|report)(?:\s|$)/.test(input.trim()))
+              return { state, events: artifactCommand(db, state.conversationId, input, key) };
             if (input.trim() === "/context" || /^\/approve-plan(?:\s|$)/.test(input.trim()))
               return { state, events: contextCommand(db, tools, state, input, key) };
             if (choice?.modelId && /^\/model(?:\s|$)/.test(input.trim()))

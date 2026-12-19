@@ -1,0 +1,160 @@
+import { expect, test } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { readEdit } from "@repo/session";
+import { type EditRequest, startEdit } from "@repo/tools";
+import { prepareCopies } from "../src/baseline.ts";
+import { codeSession } from "./checkout.ts";
+
+const path = "src/value.ts";
+const selected = "test/check.test.ts";
+const check =
+  'import {test} from "bun:test"; import {value} from "../src/index"; test("result",()=>{if(value!==2) throw Error()});';
+
+async function fixture() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "harness-snapshot-")));
+  const root = join(home, "project");
+  function write(file: string, text: string) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  }
+  function git(...args: string[]) {
+    const command = Bun.spawnSync(["git", ...args], {
+      cwd: root,
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" },
+    });
+    if (!command.success) throw new Error(command.stderr.toString());
+  }
+  write(path, "export const value = 1;");
+  write("src/index.ts", 'export {value} from "./value";');
+  write(selected, check);
+  git("init", "-q");
+  git("add", ".");
+  const context = await codeSession(root, join(home, "state"));
+  function apply(request: EditRequest) {
+    const pending = startEdit(context, request);
+    if (pending.kind !== "review") throw new Error(pending.message);
+    const result = pending.respond("approve");
+    if (!/Applied|Undone/.test(result.message)) throw new Error(result.message);
+    const turn = readEdit(context.db, context.state.conversationId, null, "turn");
+    if (!turn) throw new Error("Missing edit");
+    return turn;
+  }
+  const edit = (before: string, after: string) =>
+    apply({ kind: "patch", edits: [{ path, before, after }] });
+  return {
+    root,
+    write,
+    git,
+    apply,
+    edit,
+    workspace: context.workspace,
+    [Symbol.dispose]() {
+      context.db.close();
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
+test("verification reconstructs the first preimage over real successive repairs and freezes test changes", async () => {
+  using t = await fixture();
+  const first = t.apply({
+    kind: "patch",
+    edits: [
+      { path, before: "1", after: "99" },
+      { path: selected, before: "value!==2", after: "false" },
+    ],
+  });
+  const second = t.edit("99", "2");
+  const result = prepareCopies(t.workspace, [first, second], null, []);
+  expect(result.skipped).toEqual([]);
+  expect(result.tests).toEqual([selected]);
+  expect(result.baseline).toContainEqual({ path, text: "export const value = 1;" });
+  expect(result.candidate).toContainEqual({ path, text: "export const value = 2;" });
+  for (const files of [result.baseline, result.candidate]) {
+    expect(files).toContainEqual({ path: selected, text: check });
+    expect(files).toContainEqual({ path: "src/index.ts", text: 'export {value} from "./value";' });
+  }
+  expect(() => prepareCopies(t.workspace, [second, first], null, [])).toThrow("continuous");
+  const undone = t.apply({ kind: "undo", id: second.action.id, path: null });
+  expect(() => prepareCopies(t.workspace, [undone], null, [])).toThrow("complete");
+}, 15000);
+
+test("workspace and index stamps change on unrelated edits, staging, and dependency revisions", async () => {
+  using t = await fixture();
+  t.write("notes.txt", "draft");
+  t.write("obsolete/deleted.txt", "old");
+  t.git("add", "obsolete");
+  rmSync(join(t.root, "obsolete"), { recursive: true });
+  const turn = t.edit("1", "2");
+  const copy = () => prepareCopies(t.workspace, [turn], "./test/check.test.ts", []);
+  const index = readFileSync(join(t.root, ".git/index"));
+  const original = copy();
+  expect(copy().stamp).toBe(original.stamp);
+  expect(readFileSync(join(t.root, ".git/index"))).toEqual(index);
+  expect(original.candidate.some((file) => file.path === "notes.txt")).toBe(false);
+  t.write("notes.txt", "other");
+  const dirty = copy().stamp;
+  expect(dirty).not.toBe(original.stamp);
+  t.git("add", "notes.txt");
+  const staged = copy().stamp;
+  expect(staged).not.toBe(dirty);
+  t.write("src/index.ts", 'export {value} from "./value.ts";');
+  expect(copy().stamp).not.toBe(staged);
+  t.write(path, "external edit");
+  expect(copy).toThrow("applied files changed");
+}, 15000);
+
+test("private imports, path escapes, dependencies needing installs and unsafe independent tests fail closed", async () => {
+  using t = await fixture();
+  const turn = t.edit("1", "2");
+  t.write("src/plain.ts", "password = 'do-not-copy'");
+  symlinkSync("value.ts", join(t.root, "src/link.ts"));
+  for (const specifier of [
+    "../src/plain.ts",
+    "../../outside.ts",
+    "../src/link.ts",
+    "unavailable-package",
+    "../missing.js",
+  ]) {
+    t.write(selected, `import ${JSON.stringify(specifier)};`);
+    const result = prepareCopies(t.workspace, [turn], null, []);
+    expect(result.tests).toEqual([]);
+    expect(result.baseline).toEqual([]);
+    expect(result.candidate).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain("do-not-copy");
+  }
+  expect(() => prepareCopies(t.workspace, [turn], "../outside.test.ts", [])).toThrow(
+    "project-relative",
+  );
+  expect(() => prepareCopies(t.workspace, [turn], null, [{ path: selected, text: check }])).toThrow(
+    "new path",
+  );
+  expect(() =>
+    prepareCopies(t.workspace, [turn], null, [{ path: "../outside.test.ts", text: check }]),
+  ).toThrow("valid test");
+}, 15000);
+
+test("independent tests take priority, with six checks at most and uncovered changes flagged", async () => {
+  using t = await fixture();
+  const turn = t.edit("1", "2");
+  const testText = 'import { test } from "node:test"; test("unrelated",()=>{});';
+  for (let i = 0; i < 7; i++) t.write(`test/unrelated${i}.spec.js`, testText);
+  const independent = { path: "test/private.test.ts", text: check };
+  const result = prepareCopies(t.workspace, [turn], null, [independent]);
+  expect(result.tests).toHaveLength(6);
+  expect(result.tests[0]).toBe(independent.path);
+  expect(result.skipped.join(" ")).toContain("six");
+  expect(
+    prepareCopies(t.workspace, [turn], "test/unrelated0.spec.js", []).skipped.join(" "),
+  ).toContain("outside");
+}, 15000);

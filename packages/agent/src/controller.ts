@@ -31,6 +31,8 @@ const commands = {
   help: "/help           Show these commands",
   status: "/status         Show project, account, model and context limits",
   diff: "/diff [turn-id]  Show the latest or selected edit and conflicts",
+  logs: "/logs [id] [page]  Inspect a command and its redacted output",
+  report: "/report [turn-id]  Read the saved verification result",
   context: "/context        Inspect the latest sources, steps and estimated token counts",
   "approve-plan": "/approve-plan <request-id>   Retain a reviewed plan in this conversation",
   usage: "/usage          Show recent calls and charges for this conversation",

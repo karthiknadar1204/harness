@@ -13,6 +13,13 @@ function preview(text: string) {
 }
 
 export function renderTool(result: ToolResult | EditMessage) {
+  const text = detail(result);
+  if (!("id" in result) || result.kind === "interrupted") return text;
+  const signal = result.signal ? ` · ${result.signal}` : "";
+  return `${text}\n${muted(`${result.durationMs} ms${signal} · /logs ${result.id}`)}`;
+}
+
+function detail(result: ToolResult | EditMessage) {
   switch (result.kind) {
     case "edit":
       return printable(result.message);
@@ -30,6 +37,8 @@ export function renderTool(result: ToolResult | EditMessage) {
       return warning("Local tools require an interactive terminal.");
     case "changed":
       return warning("Action changed. Check /status and submit again to review.");
+    case "interrupted":
+      return warning(printable(result.stderr));
     case "duplicate":
       return warning("This action was already dispatched.");
     case "cancelled":

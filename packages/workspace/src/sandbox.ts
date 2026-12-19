@@ -74,6 +74,23 @@ function sandboxArguments(name: string, directory: string, request: SandboxReque
   ];
 }
 
+async function removeContainer(client: string, name: string, signal: AbortSignal) {
+  const deadline = performance.now() + 5000;
+  while (performance.now() < deadline) {
+    const cleanup = await docker(client, ["rm", "--force", name], {
+      timeoutMs: Math.max(1, Math.ceil(deadline - performance.now())),
+      maxOutputBytes: 4096,
+      signal,
+    });
+    if (cleanup.exitCode === 0 || cleanup.stderr.includes(`No such container: ${name}`))
+      return true;
+    if (!cleanup.stderr.includes(`removal of container ${name} is already in progress`))
+      return false;
+    await Bun.sleep(50);
+  }
+  return false;
+}
+
 async function isolated(
   client: string,
   directory: string,
@@ -98,8 +115,7 @@ async function isolated(
     return result.exitCode === 125 || failed.test(result.stderr) ? stopped("unavailable") : result;
   }
   const result = await start().catch(() => stopped("unavailable"));
-  const cleanup = await docker(client, ["rm", "--force", name], { ...setup, timeoutMs: 5000 });
-  return cleanup.exitCode === 0 ? result : stopped("unavailable");
+  return (await removeContainer(client, name, setup.signal)) ? result : stopped("unavailable");
 }
 
 export async function runSandbox(request: SandboxRequest): Promise<ProcessResult> {

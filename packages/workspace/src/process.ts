@@ -1,13 +1,14 @@
 import { existsSync, statSync } from "node:fs";
 
-export type ProcessResult =
+export type ProcessResult = (
   | { kind: "completed"; exitCode: number; stdout: string; stderr: string }
   | {
       kind: "cancelled" | "timeout" | "output-limit" | "unavailable";
       exitCode: null;
       stdout: string;
       stderr: string;
-    };
+    }
+) & { signal?: string | null };
 
 export function stopped(kind: "unavailable" | "cancelled"): ProcessResult {
   return { kind, exitCode: null, stdout: "", stderr: "" };
@@ -72,8 +73,9 @@ export async function docker(
       read(child.stdout),
       read(child.stderr),
     ]);
-    if (stop !== null) return { kind: stop, exitCode: null, stdout, stderr };
-    if (child.signalCode !== null) return stopped("unavailable");
+    if (stop !== null)
+      return { kind: stop, exitCode: null, stdout, stderr, signal: child.signalCode };
+    if (child.signalCode !== null) return { ...stopped("unavailable"), signal: child.signalCode };
     return { kind: "completed", exitCode, stdout, stderr };
   } finally {
     clearTimeout(timer);

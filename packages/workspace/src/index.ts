@@ -1,6 +1,6 @@
 export { lockWorkspace, replaceWorkspaceFile } from "./apply.ts";
 export { discoverWorkspace } from "./discover.ts";
-export { getGitStatus } from "./git.ts";
+export { checkoutVersion, getGitStatus } from "./git.ts";
 export { outsideWorkspace, registerWorkspace } from "./identity.ts";
 export {
   createWorkspaceFile,

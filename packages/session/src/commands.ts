@@ -14,6 +14,7 @@ import {
   operationKeySchema,
   retryWindowMs,
 } from "@repo/contracts/operations";
+import { pendingRun } from "./artifacts.ts";
 import { readEdit } from "./checkpoints.ts";
 import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
@@ -42,6 +43,8 @@ function initialState(): CommandState {
 
 function saveState(db: Database, previous: CommandState | null, state: CommandState, now: number) {
   if (previous?.conversationId !== state.conversationId) {
+    if (previous && pendingRun(db, previous.conversationId))
+      throw new Error("Unfinished command. Inspect /logs before starting a new conversation.");
     if (previous && readEdit(db, previous.conversationId, null, "pending"))
       throw new Error(
         "Unfinished edit. Use /resume or /resume --keep before starting a new conversation.",

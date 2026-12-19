@@ -1,9 +1,8 @@
 import type { CommandState } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
-import { filterSecrets } from "@repo/policy";
 import { readCommandState, recordDecision, type ToolDecision } from "@repo/session";
-import { runSandbox } from "@repo/workspace/sandbox";
 import { applyEdits, reviewTargets } from "./apply.ts";
+import { approvedCheck } from "./exec.ts";
 import { prepare } from "./prepare.ts";
 import { parseTool } from "./registry.ts";
 import type { ToolWorkspace } from "./workspace.ts";
@@ -41,7 +40,10 @@ async function perform(action: Approved, request: ToolRequest) {
     }
   }
   const { command, args, timeoutMs, maxOutputBytes } = action.review;
-  const output = await runSandbox({
+  const result = await approvedCheck(id, {
+    db: request.db,
+    origin: "run",
+    state,
     command,
     args,
     timeoutMs,
@@ -49,18 +51,7 @@ async function perform(action: Approved, request: ToolRequest) {
     files: action.files,
     signal,
   });
-  if (output.kind !== "completed") return { kind: output.kind } as const;
-  const stdout = filterSecrets(output.stdout);
-  const stderr = filterSecrets(output.stderr);
-  if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) > maxOutputBytes)
-    return { kind: "output-limit" } as const;
-  return {
-    kind: "completed",
-    exitCode: output.exitCode,
-    stdout,
-    stderr,
-    trust: "untrusted",
-  } as const;
+  return { ...result, trust: "untrusted" } as const;
 }
 
 export function startTool(request: ToolRequest) {

@@ -17,6 +17,8 @@ const commandSchema = z.enum([
   "usage",
   "context",
   "diff",
+  "logs",
+  "report",
   "approve-plan",
   "mode",
   "model",

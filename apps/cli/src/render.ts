@@ -20,6 +20,8 @@ Interactive tools use paths relative to the confirmed project root.
   /patch <array>               Review up to 8 edits, e.g. [{"path":"a.ts","before":"x","after":"y"}]
   /apply <request-id>          Review a saved Code proposal
   /diff [turn-id]              Inspect the latest or selected edit
+  /logs [id] [page]            Inspect a command and its redacted output
+  /report [turn-id]            Read a saved verification result
   /undo [turn-id] [path]       Reverse a turn or a selected file after review
   /resume [id]                 Review an interrupted edit or undo
   /resume --keep               Keep current files and skip unresolved changes

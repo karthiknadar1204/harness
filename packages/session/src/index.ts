@@ -1,3 +1,4 @@
+export { beginRun, finishRun, type ProcessOutput, pendingRun, readLog } from "./artifacts.ts";
 export {
   type Checkpoint,
   closeEdit,
@@ -48,6 +49,7 @@ export {
   startAttempt,
   startStep,
 } from "./recover.ts";
+export { readReport, saveReport } from "./reports.ts";
 export {
   appendGeneration,
   listUsage,

@@ -15,18 +15,24 @@ import {
 import { bundledCatalogue } from "@repo/models/catalogue";
 import decisions from "../migrations/0004.sql" with { type: "text" };
 import {
+  beginRun,
   cancelOperation,
   closeEdit,
   commitCommand,
   commitEditFile,
+  finishRun,
   listModelChanges,
   openAccountJournal,
   openJournal,
+  pendingRun,
   readCommandState,
   readEdit,
+  readLog,
+  readReport,
   recentInputs,
   recordDecision,
   saveEdit,
+  saveReport,
   submitTurn,
   type TurnModels,
 } from "../src/index.ts";
@@ -132,7 +138,9 @@ test("a v6 conversation upgrades with durable per-file checkpoints and no cross-
   const old = await openJournal(settings);
   commitCommand(old, code);
   const state = readCommandState(old);
-  old.exec("DROP TABLE edit_results; DROP TABLE edit_actions; PRAGMA user_version=6");
+  old.exec(
+    "DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE edit_results; DROP TABLE edit_actions; PRAGMA user_version=6",
+  );
   old.close();
   const db = await openJournal(settings);
   const action = creation(settings.root, state.conversationId, ["a.ts", "b.ts"]);
@@ -228,7 +236,7 @@ test("v7 approvals and applied receipts survive migration, and a skipped undo ca
   const state = readCommandState(old);
   const { conversationId } = state;
   old.exec(
-    "DROP TABLE tool_decisions; ALTER TABLE edit_results DROP COLUMN outcome; PRAGMA user_version=7",
+    "DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE tool_decisions; ALTER TABLE edit_results DROP COLUMN outcome; PRAGMA user_version=7",
   );
   old.exec(decisions);
   const approval = {
@@ -533,4 +541,123 @@ test("queue rejects an edited or misplaced checkpoint without creating a turn", 
   );
   expect(() => submitTurn(db, models, { key, intent })).toThrow("changed");
   expect(db.query("SELECT * FROM turns").all()).toEqual([]);
+});
+
+function invocation() {
+  return {
+    id: randomUUID(),
+    command: "bun",
+    args: ["--version"],
+    files: [],
+    cwd: "/workspace",
+    origin: "run",
+    image: "runtime",
+    timeoutMs: 1000,
+    maxOutputBytes: 65536,
+  } as const satisfies Parameters<typeof beginRun>[2];
+}
+
+test("log inspection is required after the dispatcher exits without a result", async () => {
+  const settings = fixture();
+  using db = await openJournal(settings);
+  commitCommand(db, code);
+  const state = readCommandState(db);
+  const { conversationId } = state;
+  const run = invocation();
+  const child = Bun.spawnSync([
+    process.execPath,
+    "-e",
+    `
+    import {beginRun, openJournal, readCommandState} from ${JSON.stringify(join(import.meta.dir, "../src/index.ts"))};
+    const db=await openJournal(${JSON.stringify(settings)});
+    beginRun(db,readCommandState(db),${JSON.stringify(run)});
+    process.kill(process.pid,"SIGKILL");
+    `,
+  ]);
+  expect(child.signalCode).toBe("SIGKILL");
+  expect(pendingRun(db, conversationId)).toBe(run.id);
+  expect(() => commitCommand(db, next)).toThrow("/logs");
+  expect(beginRun(db, state, invocation())).toBe(run.id);
+  expect(() => readLog(db, randomUUID(), run.id, 1)).toThrow();
+  expect(() => readLog(db, conversationId, run.id, 2)).toThrow();
+  expect(pendingRun(db, conversationId)).toBe(run.id);
+  using reopened = await openJournal(settings);
+  expect(readLog(reopened, conversationId, null, 1)).toContain("Outcome unknown");
+  expect(pendingRun(db, conversationId)).toBeNull();
+  expect(() => beginRun(db, state, run)).toThrow("UNIQUE");
+  const nextRun = invocation();
+  expect(beginRun(reopened, state, nextRun)).toBeNull();
+  expect(readLog(db, conversationId, null, 1)).toContain("Running");
+  expect(pendingRun(db, conversationId)).toBe(nextRun.id);
+});
+
+test("completed command logs have bounded pages and verify the saved snapshot and output", async () => {
+  const settings = fixture();
+  using db = await openJournal(settings);
+  const run = invocation();
+  expect(() => beginRun(db, readCommandState(db), run)).toThrow("Code");
+  commitCommand(db, code);
+  const state = readCommandState(db);
+  const { conversationId } = state;
+  expect(beginRun(db, state, run)).toBeNull();
+  const output = {
+    id: run.id,
+    kind: "completed",
+    stdout: "😀".repeat(4500),
+    stderr: "last diagnostic",
+    durationMs: 324,
+    signal: null,
+    exitCode: 7,
+  } as const;
+  expect(() => finishRun(db, conversationId, { ...output, stdout: "x".repeat(65537) })).toThrow();
+  finishRun(db, conversationId, output);
+  expect(() => finishRun(db, conversationId, output)).toThrow();
+  using reopened = await openJournal(settings);
+  const first = readLog(reopened, conversationId, null, 1);
+  const second = readLog(reopened, conversationId, run.id, 2);
+  for (const page of [first, second]) {
+    expect(page.length).toBeLessThan(7000);
+    expect(page.isWellFormed()).toBeTrue();
+  }
+  expect(first).toContain(`/logs ${run.id} 2`);
+  expect(first).toContain("exit 7");
+  expect(first).toContain("324 ms");
+  expect(second).toContain("last diagnostic");
+  expect((first + second).match(/😀/gu)?.length).toBe(4500);
+  expect(() => readLog(reopened, conversationId, null, 3)).toThrow();
+  db.exec("UPDATE process_runs SET output=json_set(output,'$.exitCode',0)");
+  expect(() => readLog(reopened, conversationId, run.id, 1)).toThrow("changed");
+  db.exec("UPDATE process_runs SET request=json_set(request,'$.timeoutMs',1)");
+  expect(() => readLog(reopened, conversationId, null, 1)).toThrow("changed");
+});
+
+test("v8 upgrades retain approved edits and keep subsequent verification reports scoped to their original turn", async () => {
+  const settings = fixture();
+  const old = await openJournal(settings);
+  commitCommand(old, code);
+  const state = readCommandState(old);
+  const { conversationId } = state;
+  const action = creation(settings.root, conversationId, ["first.ts"]);
+  saveEdit(old, state, action);
+  commitEditFile(old, state, action, "first.ts", () =>
+    writeFileSync(join(settings.root, "first.ts"), "first.ts"),
+  );
+  old.exec("DROP TABLE verification_reports; DROP TABLE process_runs; PRAGMA user_version=8");
+  old.close();
+  using db = await openJournal(settings);
+  expect(readCommandState(db)).toEqual(state);
+  expect(() => saveReport(db, state, randomUUID(), "other")).toThrow();
+  expect(() => saveReport(db, state, action.id, "x".repeat(8193))).toThrow();
+  saveReport(db, state, action.id, "Failed before fix");
+  expect(readReport(db, conversationId, null)).toBe("Failed before fix");
+  saveReport(db, state, action.id, "Passed checks");
+  using reopened = await openJournal(settings);
+  expect(readReport(reopened, conversationId, action.id)).toBe("Passed checks");
+  expect(readReport(reopened, conversationId, null)).toBe("Passed checks");
+  commitCommand(db, next);
+  const second = readCommandState(db);
+  expect(() => readReport(db, second.conversationId, action.id)).toThrow();
+  expect(() => saveReport(db, { ...second, mode: "code" }, action.id, "overwrite")).toThrow();
+  db.exec("UPDATE verification_reports SET report='changed'");
+  expect(() => readReport(reopened, conversationId, null)).toThrow("changed");
 });

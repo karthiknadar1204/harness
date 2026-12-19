@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
+import { lstatSync } from "node:fs";
 import { devNull } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { openParent } from "./paths.ts";
 import type { GitStatus, Workspace } from "./types.ts";
 
 export function gitCommand(root: string, args: string[]) {
@@ -47,6 +50,52 @@ export function safeStatusConfig(keys: string | null) {
         /^diff\..*\.(?:command|textconv)$/i.test(key) ||
         /^(?:remote\..*\.promisor|extensions\.partialclone)$/i.test(key),
     );
+}
+
+function gitOutput(root: string, ...args: string[]) {
+  const result = Bun.spawnSync(gitCommand(root, args));
+  if (!result.success || result.stderr.length) throw new Error("Cannot inspect Git state.");
+  return result.stdout;
+}
+
+function revision(path: string) {
+  const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!file) return "missing";
+  return [file.dev, file.ino, file.mode, file.size, file.ctimeNs, file.mtimeNs].join(":");
+}
+
+export function checkoutVersion(root: string) {
+  const marker = lstatSync(join(root, ".git"), { throwIfNoEntry: false });
+  if (!marker) return "directory";
+  if (!marker.isDirectory() && !marker.isFile()) throw new Error("Unexpected Git marker.");
+  const config = gitOutput(root, "config", "--no-includes", "--null", "--name-only", "--list");
+  const top = gitOutput(root, "rev-parse", "--show-toplevel").toString();
+  if (!safeStatusConfig(config.toString()) || top !== `${root}\n`)
+    throw new Error("Cannot verify Git configuration.");
+  const status = gitOutput(
+    root,
+    "status",
+    "--porcelain=v2",
+    "-z",
+    "--branch",
+    "--no-ahead-behind",
+    "--no-renames",
+    "--ignore-submodules=all",
+    "--untracked-files=all",
+  );
+  const hash = createHash("sha256").update(status);
+  hash.update(gitOutput(root, "ls-files", "--stage", "-z"));
+  if (marker.isDirectory()) hash.update(revision(join(root, ".git", "index")));
+  let remaining = 4096;
+  for (const item of status.toString().split("\0")) {
+    if (!item || item.startsWith("# ")) continue;
+    if (/^1 (?:.D|D.) /.test(item)) continue;
+    const path = /^(?:\?|1(?: [^ ]+){7}) (.+)$/s.exec(item)?.[1];
+    if (!path || --remaining < 0) throw new Error("Cannot verify all working tree changes.");
+    using parent = openParent(root, path);
+    hash.update(revision(parent.target)).update("\0");
+  }
+  return hash.digest("hex");
 }
 
 export async function getGitStatus(workspace: Workspace): Promise<GitStatus> {
