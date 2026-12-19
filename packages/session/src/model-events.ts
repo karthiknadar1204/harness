@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { type Catalogue, type ModelId, modelSelectionSchema } from "@repo/contracts/models";
 import { fingerprint, type JournalScope } from "@repo/contracts/operations";
 import { type ModelDefaults, selectModel } from "@repo/models";
+import { activeCommandState } from "./commands.ts";
 
 export type TurnModels = ModelDefaults & {
   scope: Extract<JournalScope, { kind: "project" }>;
@@ -41,20 +42,18 @@ export function planTurn(
   conversationId: string,
   explicit: ModelId | null,
 ) {
-  const conversation = conversationModel(db, conversationId);
+  const previous = conversationModel(db, conversationId);
+  const active = activeCommandState(db);
+  const manual = active?.conversationId === conversationId ? active.modelId : null;
   const selection = selectModel({
     ...models,
     explicit,
-    conversation,
+    conversation: manual ?? previous,
     connection: models.scope.account ? "managed" : "local",
     now: Date.now(),
   });
   const kind =
-    conversation === null
-      ? "selected"
-      : conversation === selection.model.id
-        ? "retained"
-        : "changed";
+    previous === null ? "selected" : previous === selection.model.id ? "retained" : "changed";
   return { selection, kind } as const;
 }
 

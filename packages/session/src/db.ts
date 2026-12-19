@@ -5,6 +5,7 @@ import { fingerprint, type JournalScope, journalScopeSchema } from "@repo/contra
 import { outsideWorkspace } from "@repo/workspace";
 import initial from "../migrations/0001.sql" with { type: "text" };
 import modelEvents from "../migrations/0002.sql" with { type: "text" };
+import commands from "../migrations/0003.sql" with { type: "text" };
 import { markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
@@ -98,7 +99,7 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
   if (version === 0) {
     db.exec(initial);
     db.run("INSERT INTO journal_scope (id, digest, kind) VALUES (1, ?, ?)", [digest, kind]);
-  } else if (version !== 1 && version !== 2) {
+  } else if (version !== 1 && version !== 2 && version !== 3) {
     throw new Error("Unsupported journal version. Check your Harness installation.");
   }
   const row = db
@@ -108,9 +109,16 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
     .get(kind);
   if (row?.digest !== digest)
     throw new Error("Journal scope does not match the selected account or workspace.");
-  if (version < 2) {
-    db.exec(modelEvents);
-    db.exec("PRAGMA user_version = 2");
+  if (version < 2) db.exec(modelEvents);
+  if (version < 3) {
+    db.exec(commands);
+    db.exec("PRAGMA user_version = 3");
+  }
+}
+
+export function requireScope(db: Database, kind: "project" | "account") {
+  if (!db.query("SELECT 1 FROM journal_scope WHERE kind = ?").get(kind)) {
+    throw new Error(`This operation requires a ${kind} journal.`);
   }
 }
 

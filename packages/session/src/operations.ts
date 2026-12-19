@@ -14,7 +14,7 @@ import {
   turnIntentSchema,
 } from "@repo/contracts/operations";
 import { preferenceIntentSchema, preferenceReceiptSchema } from "@repo/contracts/preferences";
-import type { AccountScope } from "./db.ts";
+import { type AccountScope, requireScope } from "./db.ts";
 import { appendState } from "./events.ts";
 import { planTurn, readTurnModel, recordSelection, type TurnModels } from "./model-events.ts";
 import { type Attempt, markExpired } from "./recover.ts";
@@ -142,12 +142,6 @@ function insert(
   );
   appendState(db, id, null);
   return { kind: "created", receipt: { id, status: "claimed", attempt: 0, resultId: null } };
-}
-
-function requireScope(db: Database, kind: "project" | "account") {
-  if (!db.query("SELECT 1 FROM journal_scope WHERE kind = ?").get(kind)) {
-    throw new Error(`This operation requires a ${kind} journal.`);
-  }
 }
 
 export function submitTurn(
