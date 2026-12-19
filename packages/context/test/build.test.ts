@@ -101,6 +101,21 @@ test("ignored, symlinked and inherited skill instructions never become guidance"
   expect(JSON.stringify(await buildContext(input))).not.toContain("Inherited");
 });
 
+test("a managed plan requests structured sections without competing free-text instructions", async () => {
+  using data = fixture();
+  data.input.mode = "plan";
+  data.write("src/money.ts", "export const cents = 5;");
+  await data.inspect({ tool: "read", path: "src/money.ts", start: 1, end: 1 });
+  for (const format of ["plan-or-inspect", "plan"] as const) {
+    const { messages } = await buildContext({ ...data.input, format });
+    const system = messages[0]?.content;
+    expect(system).toContain("changes, dependencies, risks, checks");
+    expect(system).toContain("references");
+    expect(system).not.toContain("## Changes");
+    expect(system).not.toContain('"answer":');
+  }
+});
+
 test("plan includes prior evidence, relevant history, approved plan and exact action pairs", async () => {
   using data = fixture();
   const { input, write, inspect } = data;

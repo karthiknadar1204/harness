@@ -3,7 +3,7 @@ import { buildContext, type ContextInput } from "@repo/context";
 import {
   type GenerationEvent,
   generationRequestSchema,
-  inspectionFormats,
+  type InspectionFormat,
   inspectionOverhead,
   type Usage,
 } from "@repo/contracts/generations";
@@ -19,7 +19,7 @@ import {
 } from "@repo/session";
 import { type Evidence, inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { limits, reserveCost, totalUsage } from "./limits.ts";
-import { parseResponse, verifiedAnswer } from "./modes/ask.ts";
+import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { inspectionOutcome, repeatedActions } from "./repeated-actions.ts";
 import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
 
@@ -86,6 +86,16 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
   yield* result.events.slice(1);
 }
 
+function responseFormat(
+  mode: Options["state"]["mode"],
+  hasEvidence: boolean,
+  final: boolean,
+): InspectionFormat {
+  if (!hasEvidence) return "inspect";
+  if (mode === "plan") return final ? "plan" : "plan-or-inspect";
+  return final ? "answer" : "decide";
+}
+
 async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult> {
   const {
     db,
@@ -128,24 +138,22 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
     );
     const plan = history.findLast((entry) => entry.approved)?.assistant ?? null;
     const format =
-      provider.kind !== "managed"
-        ? null
-        : !actions.some((entry) => entry.result.files.length)
-          ? "inspect"
-          : answerOnly || position === limits.steps
-            ? "answer"
-            : "decide";
+      provider.kind === "managed"
+        ? responseFormat(
+            mode,
+            actions.some((entry) => entry.result.files.length > 0),
+            answerOnly || position === limits.steps,
+          )
+        : null;
     const overhead = format ? inspectionOverhead(format) : 0;
-    const formatInstruction = format
-      ? 'Enclose the JSON object in a single "result" property for the structured response schema.'
-      : "";
     const { messages, manifest, evidence } = await buildContext({
       workspace,
       cwd,
       mode,
       prompt,
       history,
-      correction: [formatInstruction, correction].filter(Boolean).join("\n"),
+      ...(format ? { format } : {}),
+      ...(correction ? { correction } : {}),
       plan,
       actions,
       contextWindow: contextWindow - overhead,
@@ -210,14 +218,11 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
       if (calls.length !== position) return stop(key, "uncertain", "incomplete response");
       let decision: ReturnType<typeof parseResponse>;
       try {
-        decision = parseResponse(
-          format ? JSON.stringify(inspectionFormats[format].parse(JSON.parse(raw)).result) : raw,
-          mode,
-        );
+        decision = format ? parseManagedResponse(raw, mode, format) : parseResponse(raw, mode);
       } catch {
         if (++corrections > 1) return stop(key, "invalid_response", "invalid response");
         correction =
-          'The previous response failed validation. No additional inspection ran. Return one JSON object only, either a single action inside {"actions":[...]} or a final answer with a references array. Do not add inline citations or extra fields.';
+          "The previous response failed validation. Follow the required JSON format exactly. Include content for every required field. Put line numbers only in references, never in the prose.";
         continue;
       }
       if ("answer" in decision) {

@@ -1,9 +1,24 @@
 import { fingerprint } from "@repo/contracts/operations";
-import type { Inspection, InspectionResult } from "@repo/tools";
+import type { Evidence, Inspection, InspectionResult } from "@repo/tools";
+
+function covers(previous: Evidence, current: Evidence) {
+  return (
+    previous.path === current.path &&
+    previous.version === current.version &&
+    previous.start <= current.start &&
+    previous.end >= current.end
+  );
+}
 
 export function repeatedActions() {
   const seen = new Set<string>();
+  const reads: Evidence[] = [];
   return (action: Inspection, result: InspectionResult) => {
+    if (action.tool === "read" && result.files.length) {
+      if (result.files.every((file) => reads.some((prior) => covers(prior, file)))) return true;
+      reads.push(...result.files);
+      return false;
+    }
     const signature = fingerprint({ action, result });
     if (seen.has(signature)) return true;
     seen.add(signature);

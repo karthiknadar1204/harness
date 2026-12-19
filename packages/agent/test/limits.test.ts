@@ -28,6 +28,39 @@ test("a repeated literal search stops within the step budget unless the evidence
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("reads repeat only ranges returned for the same file version", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-read-")));
+  try {
+    const workspace = { root, identity: workspaceIdentity(root), protectedRoots: [] };
+    const signal = AbortSignal.timeout(3000);
+    const repeated = repeatedActions();
+    async function read(path: string, start: number, end: number) {
+      const action = { tool: "read", path, start, end } as const;
+      return repeated(action, await inspectWorkspace(workspace, action, signal));
+    }
+    const source = "export const cents = 7;\n".repeat(7);
+    writeFileSync(join(root, "money.js"), source);
+    writeFileSync(join(root, "cart.js"), source);
+    const search = { tool: "search", path: ".", query: "cents" } as const;
+    expect(repeated(search, await inspectWorkspace(workspace, search, signal))).toBe(false);
+    expect(await read("money.js", 1, 400)).toBe(false);
+    expect(await read("money.js", 1, 7)).toBe(true);
+    expect(await read("money.js", 2, 5)).toBe(true);
+    expect(await read("cart.js", 2, 5)).toBe(false);
+    expect(await read("cart.js", 4, 7)).toBe(false);
+    writeFileSync(join(root, "money.js"), source.replace("7", "8"));
+    expect(await read("money.js", 1, 7)).toBe(false);
+
+    writeFileSync(join(root, "large.js"), "export const cents = 7;\n".repeat(400));
+    expect(await read("large.js", 1, 400)).toBe(false);
+    expect(await read("large.js", 400, 400)).toBe(false);
+    expect(await read("large.js", 1, 5)).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("usage preserves exact dollars and unknown amounts, high costs fail before the next call", () => {
   const reading = {
     inputTokens: 120,

@@ -15,6 +15,7 @@ export type ContextInput = {
   workspace: ToolWorkspace;
   cwd: string;
   mode: GenerationRequest["mode"];
+  format?: GenerationRequest["format"];
   prompt: string;
   correction?: string;
   history: { user: string; assistant: string }[];
@@ -108,7 +109,7 @@ export async function buildContext(input: ContextInput) {
   } = input;
   signal.throwIfAborted();
   const { reserve } = contextBudget(contextWindow, outputTokens);
-  const system = instructions(mode, actions.length > 0);
+  const system = instructions(mode, actions.length > 0, input.format);
   if (input.correction) system.content += `\n${input.correction}`;
   const user: Item = { role: "user", content: filterSecrets(prompt), source: "prompt" };
   if (!user.content.trim() || !user.content.isWellFormed() || user.content.includes("\0"))

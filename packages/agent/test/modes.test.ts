@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Inspection, inspectWorkspace } from "@repo/tools";
 import { workspaceIdentity } from "@repo/workspace";
-import { parseResponse, verifiedAnswer } from "../src/modes/ask.ts";
+import { parseManagedResponse, parseResponse, verifiedAnswer } from "../src/modes/ask.ts";
 
 const reference = { path: "src/total.ts", start: 2, end: 3 };
 const answer = "The total includes the fixed shipping charge.";
@@ -79,6 +79,38 @@ test("a plan requires each section and cannot bypass evidence verification", () 
     "## Changes\n## Dependencies\n## Risks\n## Checks\nRun tests.",
   ])
     expect(() => parseResponse(JSON.stringify({ ...response, answer: invalid }), "plan")).toThrow();
+});
+
+test("managed plans require all four sections and use only verified references", async () => {
+  using f = fixture();
+  const { files } = await f.read();
+  const proposal = {
+    changes: "Make shipping depend on the subtotal.",
+    dependencies: "The receipt uses this calculation.",
+    risks: "Charging twice would change existing receipts.",
+    checks: "Verify totals on both sides of the threshold.",
+    references: [reference],
+  };
+  const read = { actions: [{ tool: "read" as const, ...reference }] };
+  const frame = (result: unknown) => JSON.stringify({ result });
+  expect(parseManagedResponse(frame(read), "plan", "plan-or-inspect")).toEqual(read);
+  expect(() => parseManagedResponse(frame(read), "plan", "plan")).toThrow();
+  for (const format of ["plan-or-inspect", "plan"] as const) {
+    const response = parseManagedResponse(frame(proposal), "plan", format);
+    if (!("answer" in response)) throw new Error("Missing plan.");
+    expect(response.answer).toBe(plan);
+    expect(verifiedAnswer(f.workspace, response, files)).toContain("src/total.ts:2-3");
+    expect(() => verifiedAnswer(f.workspace, response, [])).toThrow();
+    for (const invalid of [
+      reply,
+      { ...proposal, dependencies: undefined },
+      { ...proposal, checks: "   " },
+      { ...proposal, risks: "See src/total.ts:27." },
+      { ...proposal, references: [] },
+      { ...proposal, ...read },
+    ])
+      expect(() => parseManagedResponse(frame(invalid), "plan", format)).toThrow();
+  }
 });
 
 test("answers cannot include fabricated inline line numbers or invalid ranges", () => {

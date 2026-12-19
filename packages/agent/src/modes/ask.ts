@@ -1,3 +1,4 @@
+import { type InspectionFormat, inspectionFormats } from "@repo/contracts/generations";
 import {
   type Evidence,
   inspectionSchema,
@@ -33,6 +34,23 @@ const responseSchema = z.union([
   answerSchema,
 ]);
 
+export function parseManagedResponse(text: string, mode: AgentMode, format: InspectionFormat) {
+  const { result } = inspectionFormats[format].parse(JSON.parse(text));
+  if (!("changes" in result)) return validateResponse(result, mode);
+  if (mode !== "plan") throw new Error("Unexpected plan.");
+  const answer = [
+    "## Changes",
+    result.changes.trim(),
+    "## Dependencies",
+    result.dependencies.trim(),
+    "## Risks",
+    result.risks.trim(),
+    "## Checks",
+    result.checks.trim(),
+  ].join("\n");
+  return validateResponse({ answer, references: result.references }, mode);
+}
+
 export function parseResponse(text: string, mode: AgentMode) {
   const body = text.trim();
   const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(body);
@@ -42,6 +60,10 @@ export function parseResponse(text: string, mode: AgentMode) {
   } catch {
     throw new Error("Expected a complete JSON response.");
   }
+  return validateResponse(value, mode);
+}
+
+function validateResponse(value: unknown, mode: AgentMode) {
   const result = responseSchema.safeParse(value);
   if (!result.success) throw new Error("Invalid inspection request or answer.");
   if (mode === "plan" && "answer" in result.data) requirePlan(result.data.answer);
