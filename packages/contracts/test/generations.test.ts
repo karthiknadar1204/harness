@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { generationEventSchema, generationRequestSchema, usageSchema } from "../src/generations.ts";
+import {
+  generationEventSchema,
+  generationRequestSchema,
+  inspectionFormats,
+  inspectionOverhead,
+  usageSchema,
+} from "../src/generations.ts";
 
 test("model requests bound total encoded input, accepted roles and the output allowance", () => {
   const request = {
@@ -40,4 +46,26 @@ test("stream receipts distinguish zero, missing costs, invalid token counts and 
   expect(
     generationEventSchema.safeParse({ ...event, input: { path: "src/file.ts" } }).success,
   ).toBe(true);
+});
+
+test("structured inspection requests admit bounded read-only proposals and answers at the appropriate stage", () => {
+  const read = { tool: "read", path: "src/cart.js", start: 1, end: 20 };
+  const inspect = { result: { actions: [read] } };
+  const answer = {
+    result: { answer: "Totals use cents.", references: [{ path: read.path, start: 1, end: 3 }] },
+  };
+  expect(inspectionFormats.inspect.safeParse(inspect).success).toBe(true);
+  expect(inspectionFormats.inspect.safeParse(answer).success).toBe(false);
+  expect(inspectionFormats.answer.safeParse(inspect).success).toBe(false);
+  expect(inspectionFormats.answer.safeParse(answer).success).toBe(true);
+  expect(inspectionFormats.decide.safeParse(answer).success).toBe(true);
+  expect(inspectionFormats.decide.safeParse(inspect).success).toBe(true);
+  for (const actions of [
+    [{ tool: "create", path: "test", text: "bad" }],
+    [{ tool: "run" }],
+    [],
+    Array(5).fill(read),
+  ])
+    expect(inspectionFormats.decide.safeParse({ result: { actions } }).success).toBe(false);
+  expect(inspectionOverhead("decide")).toBeGreaterThan(inspectionOverhead("inspect"));
 });

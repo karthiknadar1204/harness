@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { inspectionFormatSchema } from "./inspection.ts";
+
+export { type InspectionFormat, inspectionFormats, inspectionOverhead } from "./inspection.ts";
+
 import { modeSchema } from "./events.ts";
 import { modelIdSchema } from "./models.ts";
 import { operationKeySchema, statusSchema } from "./operations.ts";
@@ -29,6 +33,7 @@ export const generationRequestSchema = z
       .max(48),
     maxOutputTokens: z.int().min(1).max(maxOutputTokens),
     tools: z.boolean(),
+    format: inspectionFormatSchema.optional(),
   })
   .refine(
     ({ messages }) =>

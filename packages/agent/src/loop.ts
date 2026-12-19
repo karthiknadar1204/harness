@@ -3,6 +3,8 @@ import { buildContext, type ContextInput } from "@repo/context";
 import {
   type GenerationEvent,
   generationRequestSchema,
+  inspectionFormats,
+  inspectionOverhead,
   type Usage,
 } from "@repo/contracts/generations";
 import type { ModelId, ModelSelection } from "@repo/contracts/models";
@@ -123,19 +125,32 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
       entry.files.every((file) => verifyEvidence(workspace, file)),
     );
     const plan = history.findLast((entry) => entry.approved)?.assistant ?? null;
+    const format =
+      provider.kind !== "managed"
+        ? null
+        : !actions.some((entry) => entry.result.files.length)
+          ? "inspect"
+          : position === limits.steps
+            ? "answer"
+            : "decide";
+    const overhead = format ? inspectionOverhead(format) : 0;
+    const formatInstruction = format
+      ? 'Enclose the JSON object in a single "result" property for the structured response schema.'
+      : "";
     const { messages, manifest, evidence } = await buildContext({
       workspace,
       cwd,
       mode,
       prompt,
       history,
-      ...(correction ? { correction } : {}),
+      correction: [formatInstruction, correction].filter(Boolean).join("\n"),
       plan,
       actions,
-      contextWindow,
+      contextWindow: contextWindow - overhead,
       outputTokens,
       signal,
     });
+    if (format) manifest.push({ source: "response schema", tokens: overhead });
     correction = undefined;
     for (const file of evidence) delivered.add(file);
     const files = [...delivered];
@@ -156,6 +171,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
       messages,
       maxOutputTokens: outputTokens,
       tools: false,
+      ...(format ? { format } : {}),
     });
     const batch: ContextInput["actions"] = [];
     try {
@@ -192,7 +208,10 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
       if (calls.length !== position) return stop(key, "uncertain", "incomplete response");
       let decision: ReturnType<typeof parseResponse>;
       try {
-        decision = parseResponse(raw, mode);
+        decision = parseResponse(
+          format ? JSON.stringify(inspectionFormats[format].parse(JSON.parse(raw)).result) : raw,
+          mode,
+        );
       } catch {
         if (++corrections > 1) return stop(key, "invalid_response", "invalid response");
         correction =

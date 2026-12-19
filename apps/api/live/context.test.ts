@@ -108,7 +108,7 @@ async function checkContext(terminal: Terminal) {
     return res.stdout;
   }
   const question =
-    "Where does the receipt total come from? Identify the money formatter, its caller and a test. Cite each source.";
+    "Where does the receipt total come from? Identify the money formatter, its caller and a test that directly imports and exercises the formatter. Cite each source.";
   const answer = await submit("ask-1", question);
   expect(answer).toContain("formatCents");
   for (const path of ["src/money.js", "src/cart.js", "test/money.test.js"])

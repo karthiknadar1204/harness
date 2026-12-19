@@ -1,4 +1,4 @@
-import type { GenerationRequest } from "@repo/contracts/generations";
+import { type GenerationRequest, inspectionOverhead } from "@repo/contracts/generations";
 import type { Model } from "@repo/contracts/models";
 import { z } from "zod";
 
@@ -41,7 +41,7 @@ export function quoteGeneration(model: Model, request: GenerationRequest) {
   }
   const inputCeiling = request.messages.reduce(
     (bytes, entry) => bytes + Buffer.byteLength(entry.content) + 32,
-    256,
+    256 + (request.format ? inspectionOverhead(request.format) : 0),
   );
   if (inputCeiling + request.maxOutputTokens > model.contextWindow) return null;
   const reserve = BigInt(inputCeiling) * inputRate + BigInt(request.maxOutputTokens) * outputRate;

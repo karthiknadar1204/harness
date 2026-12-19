@@ -1,7 +1,7 @@
 import { createGateway, GatewayError } from "@ai-sdk/gateway";
 import type { GenerationRequest, Usage } from "@repo/contracts/generations";
-import { usageSchema } from "@repo/contracts/generations";
-import { type LanguageModelUsage, streamText, wrapLanguageModel } from "ai";
+import { inspectionFormats, usageSchema } from "@repo/contracts/generations";
+import { type LanguageModelUsage, Output, streamText, wrapLanguageModel } from "ai";
 import { z } from "zod";
 
 export const managedModel = "openai/gpt-5-mini";
@@ -127,6 +127,14 @@ export async function streamGateway({ gateway, request, signal, identify, text }
           ? { role: "assistant", content: m.content }
           : { role: "user", content: m.content },
       ),
+    ...(request.format
+      ? {
+          output: Output.object({
+            name: "repository_inspection",
+            schema: inspectionFormats[request.format],
+          }),
+        }
+      : {}),
     maxRetries: 0,
     streamRetries: 0,
     maxOutputTokens: request.maxOutputTokens,
