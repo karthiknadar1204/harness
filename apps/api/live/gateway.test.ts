@@ -92,6 +92,9 @@ live(
           }
           const status = await nextSession.status(request.callId, AbortSignal.timeout(15000));
           expect(status?.modelId).toBe(request.modelId);
+          const provider = events.find((event) => event.type === "provider");
+          if (!provider) throw new Error(`Missing Gateway generation ID for ${scenario}.`);
+          expect(status?.generationId).toBe(provider.generationId);
           if (scenario !== "cancel") expect(status?.status).toBe("succeeded");
           expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i + 1));
         }

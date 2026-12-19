@@ -90,6 +90,7 @@ export async function streamGateway({ gateway, request, signal, identify, text }
           }
           throw error;
         }
+        await remember(response.response?.headers?.["x-generation-id"]);
         type Part = typeof response.stream extends ReadableStream<infer Item> ? Item : never;
         const tracker = new TransformStream<Part, Part>({
           async transform(chunk, controller) {
