@@ -57,3 +57,21 @@ test("account commands reject unsafe origins before project discovery or login",
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("interactive account access requires workspace confirmation before verifying credentials", () => {
+  const home = mkdtempSync(join(tmpdir(), "harness account "));
+  try {
+    const result = Bun.spawnSync([executable, "--account"], {
+      cwd: home,
+      env: { HOME: home, PATH: process.env.PATH, HARNESS_URL: "invalid" },
+      stdin: "ignore",
+      timeout: 5000,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("interactive terminal");
+    expect(result.stderr.toString()).not.toContain("HARNESS_URL");
+    expect(existsSync(join(home, ".local", "state"))).toBe(false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

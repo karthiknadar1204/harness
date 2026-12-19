@@ -138,7 +138,8 @@ test("an unknown conversation cannot silently start a new conversation", async (
 
 test("queue options and prompt arguments cannot be used outside the intended command", () => {
   for (const args of [
-    ["--account"],
+    ["login", "--account"],
+    ["--account", "--account"],
     ["login", "--request-id", "key"],
     ["whoami", "--trust-root", "/tmp"],
     ["queue", "sensitive-input"],

@@ -1,0 +1,80 @@
+import fcntl
+import json
+import os
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+
+def resize(fd, columns):
+    size = struct.pack("HHHH", 32, columns, 0, 0)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, size)
+
+
+def drive(actions):
+    master, slave = os.openpty()
+    resize(slave, 100)
+    original = termios.tcgetattr(slave)
+    child = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave)
+    output = bytearray()
+
+    def receive(timeout):
+        if select.select([master], [], [], timeout)[0]:
+            chunk = os.read(master, 65536)
+            output.extend(chunk)
+            return bool(chunk)
+        return False
+
+    def wait_for(text, start):
+        deadline = time.monotonic() + 3
+        while text.encode() not in re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output[start:]):
+            if not receive(0.05) and child.poll() is not None and not receive(0):
+                raise RuntimeError(f"CLI stopped before displaying {text!r}")
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"CLI failed to display {text!r}")
+
+    try:
+        start = 0
+        for action in actions:
+            if "expect" in action:
+                wait_for(action["expect"], start)
+                continue
+            start = len(output)
+            if "send" in action:
+                os.write(master, action["send"].encode())
+            elif "columns" in action:
+                resize(slave, action["columns"])
+                child.send_signal(signal.SIGWINCH)
+            elif "signal" in action:
+                child.send_signal(signal.Signals[action["signal"]])
+            else:
+                raise ValueError(action)
+        deadline = time.monotonic() + 3
+        while child.poll() is None:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("CLI did not exit")
+            receive(0.02)
+        while receive(0):
+            pass
+        if termios.tcgetattr(slave) != original:
+            raise RuntimeError("CLI did not restore the terminal settings")
+        if output.rfind(b"\x1b[?2004h") > output.rfind(b"\x1b[?2004l"):
+            raise RuntimeError("CLI left bracketed paste enabled")
+        if output.rfind(b"\x1b[?25l") > output.rfind(b"\x1b[?25h"):
+            raise RuntimeError("CLI left the cursor hidden")
+        return child.returncode
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        sys.stdout.buffer.write(output)
+        os.close(master)
+        os.close(slave)
+
+
+sys.exit(drive(json.load(sys.stdin)))

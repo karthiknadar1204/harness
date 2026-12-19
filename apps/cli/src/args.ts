@@ -43,7 +43,7 @@ export type Command =
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "account"; action: AccountAction }
-  | { kind: "start"; cwd: string };
+  | { kind: "start"; cwd: string; account: boolean };
 
 function rejectDuplicates(tokens: NonNullable<ReturnType<typeof parseArgs>["tokens"]>) {
   const options = new Set<string>();
@@ -168,28 +168,31 @@ export function parseCommand(args: string[]): Command {
   if (args[0] === "exec") return parseExec(args.slice(1));
   if (args[0] === "models") return parseModels(args.slice(1));
   if (args[0] === "queue") return parseQueue(args.slice(1));
-  const { values, positionals } = parseArgs({
+  const { values, positionals, tokens } = parseArgs({
     args,
+    tokens: true,
     strict: true,
     allowPositionals: true,
     options: {
       help: { type: "boolean", short: "h" },
       version: { type: "boolean", short: "v" },
+      account: { type: "boolean" },
       cwd: { type: "string", short: "c" },
     },
   });
   if (values.help) return { kind: "help" };
   if (values.version) return { kind: "version" };
+  rejectDuplicates(tokens);
   if (positionals.length > 0) {
     const [action] = positionals;
     if (action !== "login" && action !== "whoami" && action !== "logout") {
       throw new Error("Unknown command.");
     }
-    if (values.cwd !== undefined || positionals.length !== 1) {
+    if (values.account || values.cwd !== undefined || positionals.length !== 1) {
       throw new Error(`harness ${action} takes no arguments.`);
     }
     return { kind: "account", action };
   }
   if (values.cwd === "") throw new Error("--cwd requires a directory.");
-  return { kind: "start", cwd: values.cwd ?? process.cwd() };
+  return { kind: "start", cwd: values.cwd ?? process.cwd(), account: values.account ?? false };
 }

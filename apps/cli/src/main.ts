@@ -16,7 +16,7 @@ async function main(args: string[]): Promise<number> {
     return 2;
   }
 
-  if (command.kind === "start") return start(command.cwd);
+  if (command.kind === "start") return start(command.cwd, command.account);
   if (command.kind === "models") return listModels(command);
   if (command.kind === "models-set" || command.kind === "models-get") return runPreference(command);
   if (command.kind === "exec") return runExec(command);

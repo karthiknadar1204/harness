@@ -8,7 +8,10 @@ export const versionText = `harness ${version}\n`;
 export const helpText = `Usage: harness [options]
        harness <command>
 
-Show the current project and Git status after confirming the directory.
+Confirm your project to open the interactive terminal.
+Use /help, /status, /model, /mode, /new or /exit. Inference is unavailable.
+Enter submits, Ctrl+J adds a line, ↑ recalls history and Ctrl+C cancels.
+Ctrl+D exits an empty prompt. Inputs and results are saved locally.
 
   login                  Sign in through a browser
   whoami                 Check the current CLI account
@@ -50,6 +53,7 @@ Queue options
 Read the queue prompt from standard input. Scripts receive a JSON receipt.
 
 Options
+  --account              Open the terminal with your verified account
   -c, --cwd <directory>  Start in a particular directory
   -h, --help             Show this help
   -v, --version          Show the installed version

@@ -1,9 +1,9 @@
-import type { AgentMode } from "@repo/agent";
-import { discoverWorkspace, getGitStatus, registerWorkspace } from "@repo/workspace";
+import { discoverWorkspace, getGitStatus } from "@repo/workspace";
+import { openController } from "./commands/registry.ts";
 import { confirmDirectory, renderProject } from "./render.ts";
 import { loadSettings } from "./settings.ts";
 
-export async function start(cwd: string): Promise<number> {
+export async function start(cwd: string, managed: boolean): Promise<number> {
   const settings = await loadSettings();
   const workspace = await discoverWorkspace(cwd);
   if (!confirmDirectory(workspace.root)) {
@@ -12,8 +12,10 @@ export async function start(cwd: string): Promise<number> {
   }
 
   const git = workspace.kind === "git" ? await getGitStatus(workspace) : null;
-  const identity = await registerWorkspace({ workspace, ...settings });
-  const mode: AgentMode = "ask";
-  process.stdout.write(renderProject({ workspace, git, profile: identity.profile, mode }));
-  return 0;
+  using controller = await openController({ workspace, settings, managed });
+  const { profile, mode } = controller.status();
+  const header = renderProject({ workspace, git, profile, mode });
+  const { runTerminal } = await import("./terminal/app.ts");
+  process.stdout.write(header);
+  return await runTerminal(controller);
 }
