@@ -11,14 +11,17 @@
     "dev:web": "turbo run dev --filter=web",
     "format:check": "biome format apps/api apps/cli packages/account-db packages/agent packages/auth packages/contracts packages/workspace",
     "format:starter": "prettier --write \"apps/{docs,web}/**/*.{ts,tsx,md}\" \"packages/ui/src/**/*.{ts,tsx}\"",
-    "typecheck": "turbo run check-types --filter=@repo/cli...",
+    "typecheck": "turbo run check-types --filter=@repo/cli... --filter=@repo/api...",
     "test": "turbo run test",
+    "test:integration": "bun run --cwd apps/api test:integration",
     "test:terminal": "turbo run test:terminal --filter=@repo/cli",
-    "check": "bun run format:check && turbo run lint check-types test test:terminal --filter=@repo/cli...",
+    "check": "bun run format:check && turbo run lint check-types test test:terminal --filter=@repo/cli... --filter=@repo/api...",
     "db:up": "docker compose -f infra/compose.dev.yml up -d --wait",
     "db:generate": "bun run --cwd packages/account-db db:generate",
     "db:migrate": "bun --env-file=apps/api/.env packages/account-db/src/migrate.ts",
-    "auth:generate": "bun --env-file=apps/api/.env x --bun auth@1.7.31 generate --config ./apps/api/src/auth.ts --output ./packages/account-db/src/schema/auth.ts && biome check --write packages/account-db/src/schema/auth.ts"
+    "auth:generate": "bun --env-file=apps/api/.env x --bun auth@1.7.31 generate --config ./apps/api/src/auth.ts --output ./packages/account-db/src/schema/auth.ts && biome check --write packages/account-db/src/schema/auth.ts",
+    "dev:api": "bun run --cwd apps/api dev",
+    "dev:account": "turbo run dev --filter=web --filter=@repo/api"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

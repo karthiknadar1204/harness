@@ -1,0 +1,27 @@
+import type { AccountDatabase } from "@repo/account-db";
+import type { Auth } from "@repo/auth";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { accountRoutes } from "./routes/account.ts";
+
+export function createApp({ auth, db }: { auth: Auth; db: AccountDatabase }) {
+  const app = new Hono();
+  app.onError((_error, c) => c.json({ error: "internal_error" }, 500));
+  app.get("/health", (c) => c.json({ status: "ok" }));
+  app.get("/ready", async (c) => {
+    try {
+      await db.$client.query('SELECT id FROM "device_code" LIMIT 0');
+      return c.json({ status: "ready" });
+    } catch {
+      return c.json({ status: "unavailable" }, 503);
+    }
+  });
+  app.use("/api/*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+  });
+  app.use("/api/auth/*", bodyLimit({ maxSize: 16 * 1024 }));
+  app.route("/api", accountRoutes(auth));
+  return app;
+}

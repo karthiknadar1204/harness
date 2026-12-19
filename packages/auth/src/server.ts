@@ -33,7 +33,15 @@ export function createAuth({ db, origin, secret, github }: AuthConfig) {
       enabled: true,
       customRules: { "/device/code": { window: 60, max: 10 } },
     },
-    advanced: { useSecureCookies: origin.startsWith("https:") },
+    advanced: {
+      useSecureCookies: origin.startsWith("https:"),
+      disableOriginCheck: false,
+      disableCSRFCheck: false,
+    },
+    logger: {
+      level: "error",
+      log: (level) => process.stderr.write(`Authentication service ${level}.\n`),
+    },
     telemetry: { enabled: false },
   });
 }
