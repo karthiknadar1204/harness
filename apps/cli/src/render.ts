@@ -22,7 +22,8 @@ Interactive tools use paths relative to the confirmed project root.
 
 Tools require an interactive terminal. Each write and process needs approval.
 Processes use local Docker with external networking disabled.
-The journal saves tool decisions without tool arguments or output.
+The journal saves manual tool decisions without tool arguments or output.
+Context runs save filtered excerpts, inspections and model calls in the local journal.
 
   login                  Sign in through a browser
   whoami                 Check the current CLI account
@@ -32,6 +33,9 @@ The journal saves tool decisions without tool arguments or output.
   queue                  Save an Ask prompt locally without calling a model
 
 Model calls for the terminal and exec (disabled by default)
+  --context              Share filtered project excerpts and relevant history with this provider
+                         Up to 6 calls, 16 read-only tools, 120 seconds and $0.10 estimated
+                         Use /context to inspect sources and /approve-plan <request-id> to retain a plan
   --provider managed     Use the signed-in account and Gateway (openai/gpt-5-mini)
   --model <id>           Pin the model. With no provider this enables managed calls
   --provider direct      Use --model openai/<id> and a personal OpenAI key

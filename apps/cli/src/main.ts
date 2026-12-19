@@ -18,7 +18,8 @@ async function main(args: string[]): Promise<number> {
     return 2;
   }
 
-  if (command.kind === "start") return start(command.cwd, command.account, command.provider);
+  if (command.kind === "start")
+    return start(command.cwd, command.account, command.provider, command.context ?? false);
   if (command.kind === "provider") {
     const { profile } = await loadSettings();
     process.stdout.write(`${await providerCommand(command.action, profile)}\n`);

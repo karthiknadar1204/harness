@@ -16,10 +16,15 @@ export async function start(
   cwd: string,
   managed: boolean,
   provider: ProviderChoice | undefined,
+  withContext: boolean,
 ): Promise<number> {
   const settings = await loadSettings();
   const workspace = await discoverWorkspace(cwd);
   const identity = identify(workspace.root);
+  if (withContext)
+    process.stdout.write(
+      `Read-only context · file excerpts will be shared with the ${provider?.kind} provider.\n`,
+    );
   if (!confirmDirectory(workspace.root)) {
     process.stderr.write("Directory not trusted. Exiting.\n");
     return 1;
@@ -28,7 +33,14 @@ export async function start(
   if (identity !== identify(workspace.root))
     throw new Error("Workspace changed during confirmation. Start again.");
   const git = workspace.kind === "git" ? await getGitStatus(workspace) : null;
-  using controller = await openController({ workspace, settings, managed, identity, provider });
+  using controller = await openController({
+    workspace,
+    settings,
+    managed,
+    identity,
+    provider,
+    withContext,
+  });
   const state = controller.readState();
   const { profile, mode } = controller.status(state);
   const header = renderProject({ workspace, git, profile, mode });

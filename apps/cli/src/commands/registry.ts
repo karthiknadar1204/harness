@@ -4,7 +4,9 @@ import {
   ConversationChanged,
   commandStatus,
   failedCommand,
+  resolveModel,
   runCommand,
+  runContext,
   runGeneration,
   stopEvents,
 } from "@repo/agent";
@@ -15,6 +17,7 @@ import { commitCommand, openJournal, readCommandState, recentInputs } from "@rep
 import { registerWorkspace, type Workspace } from "@repo/workspace";
 import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
+import { contextCommand } from "../terminal/references.ts";
 import { type ProviderChoice, resolveProvider } from "./provider.ts";
 import { localTools, toolName } from "./tools.ts";
 import { usageReport } from "./usage.ts";
@@ -23,6 +26,7 @@ type Options = {
   workspace: Workspace;
   settings: Awaited<ReturnType<typeof loadSettings>>;
   managed: boolean;
+  withContext: boolean;
   provider: ProviderChoice | undefined;
   identity: string | null;
 };
@@ -36,6 +40,7 @@ export async function openController({
   managed,
   identity,
   provider: choice,
+  withContext,
 }: Options) {
   const {
     account,
@@ -52,11 +57,12 @@ export async function openController({
   const { root, profile, worktreeId } = await registerWorkspace({ workspace, ...settings });
   const scope = { kind: "project", account, profile, worktreeId } as const;
   const db = await openJournal({ stateDir: settings.stateDir, root, scope });
-  const tool = localTools(db, {
+  const tools = {
     root,
     identity,
     protectedRoots: [settings.stateDir, settings.configDir, cacheDirectory()],
-  });
+  };
+  const tool = localTools(db, tools);
   const context: CommandContext = {
     project: basename(root) || root,
     root,
@@ -68,6 +74,7 @@ export async function openController({
     profileModel: settings.profileModel,
   };
 
+  const inference = choice ? { kind: choice.kind, modelId: choice.modelId, withContext } : null;
   function execute(input: string, key: OperationKey, expected: CommandState | null) {
     const unattended = toolName(input);
     const result = unattended
@@ -91,6 +98,8 @@ export async function openController({
                 "Conversation changed in another terminal. Review before submitting again.",
               );
             }
+            if (input.trim() === "/context" || /^\/approve-plan(?:\s|$)/.test(input.trim()))
+              return { state, events: contextCommand(db, tools, state, input, key) };
             if (choice?.modelId && /^\/model(?:\s|$)/.test(input.trim()))
               return {
                 state,
@@ -99,7 +108,16 @@ export async function openController({
                   "Model pinned by --model. Restart without --model to change it.",
                 ),
               };
-            return runCommand({ context, state, input, requestId: key });
+            const result = runCommand({ context, state, input, requestId: key });
+            const output = result.events[1];
+            if (inference && output.type === "status") {
+              output.inference = inference;
+              if (inference.modelId && inference.modelId !== output.model?.id) {
+                output.model = null;
+                output.modelIssue = null;
+              }
+            }
+            return result;
           },
         });
     if ("events" in result) return { events: result.events, state: result.state };
@@ -126,12 +144,12 @@ export async function openController({
 
   return {
     execute,
-    inference: () => (choice ? { kind: choice.kind, modelId: choice.modelId } : null),
+    inference: () => inference,
     usage: (state: CommandState, signal: AbortSignal) =>
       usageReport(db, state.conversationId, provider, signal),
     generate(prompt: string, key: OperationKey, state: CommandState, signal: AbortSignal) {
       if (!provider || !choice) throw new Error("Select a provider before starting inference.");
-      return runGeneration({
+      const options = {
         db,
         provider,
         context,
@@ -141,7 +159,13 @@ export async function openController({
         key,
         state,
         signal,
-      });
+      };
+      if (!withContext) return runGeneration(options);
+      const selection =
+        provider.kind === "local" ? null : resolveModel(context, state, choice.modelId, Date.now());
+      const modelId = selection?.model.id ?? choice.modelId;
+      if (!modelId) throw new Error("A context model is required.");
+      return runContext({ ...options, modelId, selection, cwd: workspace.cwd, workspace: tools });
     },
     tool,
     interrupt,

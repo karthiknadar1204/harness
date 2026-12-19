@@ -15,6 +15,8 @@ const commandSchema = z.enum([
   "help",
   "status",
   "usage",
+  "context",
+  "approve-plan",
   "mode",
   "model",
   "new",
@@ -40,6 +42,13 @@ const statusSchema = z.strictObject({
   profile: z.string().min(1).max(64),
   account: z.email().nullable(),
   connection: z.enum(["local", "managed"]),
+  inference: z
+    .strictObject({
+      kind: z.enum(["managed", "direct", "local"]),
+      modelId: modelIdSchema.nullable(),
+      withContext: z.boolean(),
+    })
+    .optional(),
   mode: modeSchema,
   conversationId: z.uuid(),
   model: selectionReceiptSchema,

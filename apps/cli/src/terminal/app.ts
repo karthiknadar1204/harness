@@ -38,6 +38,7 @@ export async function runTerminal(controller: Controller, initial: CommandState)
       modeLabel(mode),
       inference?.modelId ?? model?.id ?? "No model",
       inference?.kind ?? connection,
+      ...(inference?.withContext ? ["Read-only context"] : []),
     ].join("  ·  ");
     footer.setText(`${accent(info)}    ${muted("/help  ·  Ctrl+J newline  ·  ↑ history")}`);
     tui.requestRender();

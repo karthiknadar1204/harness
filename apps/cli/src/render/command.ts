@@ -27,7 +27,11 @@ const generationErrors = {
   denied: "Generation denied. Check model access and account limits.",
   conflict: "Request ID conflict. This key was used for different input.",
   expired: "The retry window for this request expired.",
-  limit: "Generation limit reached. Check the prompt size and available budget.",
+  stale:
+    "Unable to verify current source ranges. Review /context and ask again with a new request ID.",
+  repeated: "Stopped a repeated inspection with unchanged evidence.",
+  invalid_response: "The model returned an invalid action or answer. Check /context.",
+  limit: "Generation limit reached. Check the prompt size, budget and provider rate limit.",
 } satisfies Record<GenerationCode, string>;
 
 export function generationError(code: GenerationCode) {
@@ -49,7 +53,7 @@ export function renderStatus(status: CommandStatus, inference: Inference) {
     ["Directory", status.cwd],
     ["Profile", status.profile],
     ["Account", status.account ?? "Not connected · start with --account to use a saved session"],
-    ["Connection", status.connection],
+    ["Connection", inference?.kind ?? status.connection],
     ["Conversation", status.conversationId],
     ["Mode", modeLabel(status.mode)],
     ["Model", modelName],
@@ -64,6 +68,7 @@ export function renderStatus(status: CommandStatus, inference: Inference) {
       `${catalogue.count} models · ${catalogue.source} · age ${ageLabel(catalogue.ageMs)}`,
     ],
     ["Inference", inference?.kind ?? "Unavailable"],
+    ["Project reads", inference?.withContext ? "Enabled (read-only)" : "Disabled"],
   ];
   return fields.map(([key, value]) => `${key.padEnd(14)}${printable(value)}`).join("\n");
 }

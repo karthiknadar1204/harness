@@ -1,0 +1,71 @@
+import {
+  type Evidence,
+  inspectionSchema,
+  rangeSchema,
+  type ToolWorkspace,
+  verifyEvidence,
+} from "@repo/tools";
+import { z } from "zod";
+import type { AgentMode } from "../types.ts";
+import { requirePlan } from "./plan.ts";
+
+const lineNumber = /#L?\d+\b|\b(?:lines?\s*(?:[:#]\s*)?|L)\d+\b/iu;
+const fileLocation = /[\p{L}_./-]:\d+|\.[\w-]+\s*(?:\(\d+,\s*\d+\)|:\s*\d+)/iu;
+
+const answerSchema = z.strictObject({
+  answer: z
+    .string()
+    .trim()
+    .min(1)
+    .max(16384)
+    .refine(
+      (answer) =>
+        answer.isWellFormed() &&
+        !lineNumber.test(answer) &&
+        !fileLocation.test(answer.replaceAll("`", "")) &&
+        !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(answer.replace(/[\r\n\t]/g, "")),
+    ),
+  references: z.array(rangeSchema).min(1).max(12),
+});
+
+const responseSchema = z.union([
+  z.strictObject({ actions: z.array(inspectionSchema).min(1).max(4) }),
+  answerSchema,
+]);
+
+export function parseResponse(text: string, mode: AgentMode) {
+  const body = text.trim();
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(body);
+  let value: unknown;
+  try {
+    value = JSON.parse(fenced?.[1] ?? body);
+  } catch {
+    throw new Error("Expected a complete JSON response.");
+  }
+  const result = responseSchema.safeParse(value);
+  if (!result.success) throw new Error("Invalid inspection request or answer.");
+  if (mode === "plan" && "answer" in result.data) requirePlan(result.data.answer);
+  return result.data;
+}
+
+export function verifiedAnswer(
+  workspace: ToolWorkspace,
+  response: z.infer<typeof answerSchema>,
+  files: readonly Evidence[],
+) {
+  const result = answerSchema.safeParse(response);
+  if (!result.success) throw new Error("Invalid answer or citations.");
+  const citations = new Set<string>();
+  for (const { path, start, end } of result.data.references) {
+    const current = files.some(
+      (file) =>
+        file.path === path &&
+        file.start <= start &&
+        file.end >= end &&
+        verifyEvidence(workspace, file),
+    );
+    if (!current) throw new Error("The cited range is missing or has changed.");
+    citations.add(`${path}:${start}-${end}`);
+  }
+  return [result.data.answer, "", "References", ...citations].join("\n");
+}

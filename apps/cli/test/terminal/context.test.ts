@@ -1,0 +1,63 @@
+import { expect, test } from "bun:test";
+import { terminalFixture } from "./pty.ts";
+
+test("context needs explicit inference, reports the pinned model, and denies unreviewed approval", () => {
+  using t = terminalFixture();
+  const run = (...args: string[]) =>
+    t.launch(t.repo, ["exec", "--trust-root", t.repo, ...args], null);
+  expect(run("--context", "/status").code).toBe(2);
+  const provider = [
+    "--provider",
+    "local",
+    "--model",
+    "local/tiny",
+    "--base-url",
+    "http://127.0.0.1:1/v1",
+  ];
+  const status = run(...provider, "--context", "--json", "/status");
+  expect(status.code).toBe(0);
+  expect(JSON.parse(status.text.split("\n")[1] ?? "")).toMatchObject({
+    type: "status",
+    model: null,
+    inference: { kind: "local", modelId: "local/tiny", withContext: true },
+  });
+  expect(run(...provider, "/status").text).toMatch(/Project reads +Disabled/);
+  expect(run("/approve-plan unknown").code).toBe(1);
+  expect(run("/context").text).toContain("No context");
+  expect(run("/mode").text).toContain("Current mode  Ask");
+});
+
+test("a local disconnection is replayable without blocking future prompts or sending the prompt elsewhere", () => {
+  using t = terminalFixture();
+  const run = (key: string, prompt: string) =>
+    t.launch(
+      t.repo,
+      [
+        "exec",
+        "--trust-root",
+        t.repo,
+        "--provider",
+        "local",
+        "--context",
+        "--model",
+        "local/tiny",
+        "--base-url",
+        "http://127.0.0.1:1/v1",
+        "--request-id",
+        key,
+        prompt,
+      ],
+      null,
+    );
+  const first = run("offline", "Read a test");
+  expect(first.code).toBe(1);
+  expect(first.text).toContain("outcome unknown");
+  expect(run("offline", "Read a test")).toEqual(first);
+  expect(run("offline", "new prompt").text).toContain("conflict");
+  expect(run("second", "new prompt").text).toContain("outcome unknown");
+  const report = run("manifest", "/context");
+  expect(report.code).toBe(0);
+  expect(report.text).toContain("second · ask · uncertain");
+  expect(report.text).toContain("root listing");
+  expect(report.text).not.toContain("new prompt");
+});

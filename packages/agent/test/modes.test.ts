@@ -1,0 +1,141 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Inspection, inspectWorkspace } from "@repo/tools";
+import { workspaceIdentity } from "@repo/workspace";
+import { parseResponse, verifiedAnswer } from "../src/modes/ask.ts";
+
+const reference = { path: "src/total.ts", start: 2, end: 3 };
+const answer = "The total includes the fixed shipping charge.";
+const reply = { answer, references: [reference] };
+const plan = [
+  "## Changes",
+  "Make shipping depend on the subtotal.",
+  "## Dependencies",
+  "The receipt uses this calculation.",
+  "## Risks",
+  "Charging twice would change existing receipts.",
+  "## Checks",
+  "Verify totals on both sides of the threshold.",
+].join("\n");
+
+function fixture() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-evidence-")));
+  const path = join(root, reference.path);
+  mkdirSync(join(root, "src"));
+  writeFileSync(
+    path,
+    "const shipping = 499;\nexport function total(cents: number) {\n  return cents + shipping;\n}\n",
+  );
+  const workspace = { root, identity: workspaceIdentity(root), protectedRoots: [] };
+  const signal = AbortSignal.timeout(5000);
+  return {
+    workspace,
+    path,
+    read: () => inspectWorkspace(workspace, { tool: "read", ...reference }, signal),
+    search: () =>
+      inspectWorkspace(workspace, { tool: "search", path: ".", query: "shipping" }, signal),
+    [Symbol.dispose]() {
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("only a complete, bounded read-only proposal is accepted in every mode", () => {
+  const actions: Inspection[] = [
+    { tool: "list", path: "." },
+    { tool: "read", ...reference },
+    { tool: "search", query: "total", path: "src" },
+    { tool: "git-status" },
+  ];
+  for (const mode of ["ask", "plan", "code"] as const) {
+    const text = JSON.stringify({ actions });
+    expect(parseResponse(text, mode)).toEqual({ actions });
+    expect(parseResponse(`\`\`\`json\n${text}\n\`\`\``, mode)).toEqual({ actions });
+    for (const invalid of [
+      '{"actions":[',
+      text + text,
+      JSON.stringify({ actions: [] }),
+      JSON.stringify({ actions: [...actions, actions[0]] }),
+      JSON.stringify({ actions: [{ tool: "create", path: "x", text: "bad" }] }),
+      JSON.stringify({ actions: [{ tool: "run", command: "bun", args: ["--version"] }] }),
+      JSON.stringify({ actions: [{ tool: "git-status", shell: "bad" }] }),
+      JSON.stringify({ actions, ...reply }),
+    ])
+      expect(() => parseResponse(invalid, mode)).toThrow();
+  }
+});
+
+test("a plan requires each section and cannot bypass evidence verification", () => {
+  const response = { answer: plan, references: [reference] };
+  expect(parseResponse(JSON.stringify(response), "plan")).toEqual(response);
+  expect(parseResponse(JSON.stringify(reply), "ask")).toEqual(reply);
+  for (const invalid of [
+    answer,
+    plan.replace("## Checks", ""),
+    plan.replace("## Dependencies", "## Risks"),
+    plan.replace("The receipt uses this calculation.", ""),
+    "## Changes\n## Dependencies\n## Risks\n## Checks\nRun tests.",
+  ])
+    expect(() => parseResponse(JSON.stringify({ ...response, answer: invalid }), "plan")).toThrow();
+});
+
+test("answers cannot include fabricated inline line numbers or invalid ranges", () => {
+  const calculation = {
+    ...reply,
+    answer: "The formatter calls dollars.toFixed(2) before display.",
+  };
+  expect(parseResponse(JSON.stringify(calculation), "ask")).toEqual(calculation);
+  for (const text of [
+    "See src/total.ts:4-8.",
+    "See src/total.ts: 10.",
+    "See line: 20.",
+    "See src/total.ts#L20.",
+    "See lines 9–21.",
+    "See L20.",
+    "See src/total.ts(4,5).",
+    "Answer\u001b[2J",
+    " ",
+  ])
+    expect(() => parseResponse(JSON.stringify({ ...reply, answer: text }), "ask")).toThrow();
+  for (const references of [
+    [],
+    Array(13).fill(reference),
+    [{ ...reference, path: "../src/total.ts" }],
+    [{ ...reference, start: 0 }],
+    [{ ...reference, start: 1.5 }],
+    [{ ...reference, start: 4 }],
+    [{ ...reference, extra: true }],
+  ])
+    expect(() => parseResponse(JSON.stringify({ answer, references }), "ask")).toThrow();
+});
+
+test("the footer uses inspected ranges and rechecks versions before display", async () => {
+  using f = fixture();
+  const { files } = await f.read();
+  const parsed = parseResponse(JSON.stringify(reply), "ask");
+  if ("actions" in parsed) throw new Error("Expected an answer.");
+  expect(verifiedAnswer(f.workspace, parsed, files)).toBe(
+    `${answer}\n\nReferences\nsrc/total.ts:2-3`,
+  );
+  for (const invalid of [{ start: 1 }, { end: 4 }, { path: "src/missing.ts" }]) {
+    const fabricated = { answer, references: [{ ...reference, ...invalid }] };
+    expect(() => verifiedAnswer(f.workspace, fabricated, files)).toThrow();
+  }
+  writeFileSync(f.path, "export const total = () => 0;\n");
+  expect(() => verifiedAnswer(f.workspace, parsed, files)).toThrow();
+});
+
+test("search hits cannot authorize citations to the gap between matching lines", async () => {
+  using f = fixture();
+  const { files } = await f.search();
+  expect(() => verifiedAnswer(f.workspace, reply, files)).toThrow();
+  const match = { ...reference, start: 3 };
+  const valid = { answer, references: [match, match] };
+  expect(verifiedAnswer(f.workspace, valid, files)).toBe(
+    `${answer}\n\nReferences\nsrc/total.ts:3-3`,
+  );
+  writeFileSync(join(f.workspace.root, ".gitignore"), "src/\n");
+  expect(() => verifiedAnswer(f.workspace, valid, files)).toThrow();
+});

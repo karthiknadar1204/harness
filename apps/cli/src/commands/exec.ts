@@ -1,7 +1,7 @@
 import { commandEvents, stopEvents } from "@repo/agent";
 import { type CommandEvents, commandInputSchema } from "@repo/contracts/events";
 import { maxPromptLength } from "@repo/contracts/operations";
-import { discoverWorkspace } from "@repo/workspace";
+import { discoverWorkspace, workspaceIdentity } from "@repo/workspace";
 import type { ExecCommand } from "../args.ts";
 import { renderResult } from "../render/command.ts";
 import { jsonLines } from "../render/jsonl.ts";
@@ -42,6 +42,7 @@ async function readPipe() {
 export async function runExec(command: ExecCommand) {
   const workspace = await discoverWorkspace(command.cwd);
   requireTrustedRoot(workspace.root, command.trustRoot);
+  const identity = workspaceIdentity(workspace.root);
   if (command.input === "-" && process.stdin.isTTY) {
     process.stderr.write("Pipe input to exec - or supply a prompt argument.\n");
     return 2;
@@ -61,7 +62,8 @@ export async function runExec(command: ExecCommand) {
     workspace,
     settings,
     managed: command.account,
-    identity: null,
+    identity,
+    withContext: command.context ?? false,
     provider: command.provider,
   });
   if (input.data.trim() === "/usage") {

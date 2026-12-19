@@ -135,7 +135,8 @@ export function reconcileUsage(db: Database, receipt: GenerationStatus) {
       status.status === "cancelled"
     ) {
       resolve(db, row.step, status.callId, status.status);
-      resolve(db, row.turn, status.callId, status.status);
+      const nested = db.query("SELECT 1 FROM context_runs WHERE operation_id=?").get(row.turn);
+      resolve(db, row.turn, status.callId, nested ? "failed" : status.status);
     }
     return true;
   });

@@ -1,0 +1,249 @@
+import { relative } from "node:path";
+import { buildContext, type ContextInput } from "@repo/context";
+import {
+  type GenerationEvent,
+  generationRequestSchema,
+  type Usage,
+} from "@repo/contracts/generations";
+import type { ModelId, ModelSelection } from "@repo/contracts/models";
+import { fingerprint, type OperationKey, operationKeySchema } from "@repo/contracts/operations";
+import {
+  type Attempt,
+  beginContext,
+  type ContextResult,
+  contextHistory,
+  finishContext,
+  recordContextStep,
+} from "@repo/session";
+import { type Evidence, inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
+import { limits, reserveCost, totalUsage } from "./limits.ts";
+import { parseResponse, verifiedAnswer } from "./modes/ask.ts";
+import { repeatedActions } from "./repeated-actions.ts";
+import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
+
+type Options = RunOptions & {
+  workspace: ToolWorkspace;
+  cwd: string;
+  modelId: ModelId;
+  selection: ModelSelection | null;
+};
+type Failure = Extract<GenerationEvent, { type: "error" }>["code"];
+function stop(callId: OperationKey, code: Failure, reason: string): ContextResult {
+  return {
+    reason,
+    events: [
+      { type: "start", callId, seq: 1 },
+      { type: "error", callId, seq: 2, code },
+    ],
+    files: [],
+  };
+}
+
+export async function* runContext(input: Options): AsyncGenerator<GenerationEvent> {
+  const { db, state, provider, destination, selection, prompt, key, modelId, workspace } = input;
+  const claim = beginContext(db, {
+    cwd: relative(workspace.root, input.cwd),
+    state,
+    prompt,
+    key,
+    connection: provider.kind,
+    destination,
+    modelId,
+    selection: provider.kind === "managed" ? selection : null,
+  });
+  if (claim.kind === "changed" || claim.kind === "busy")
+    throw new ConversationChanged(
+      "Conversation changed or a turn is still active. Check /usage before submitting again.",
+    );
+  if (claim.kind === "conflict" || claim.kind === "expired") {
+    yield { type: "error", callId: key, seq: 1, code: claim.kind };
+    return;
+  }
+  if (claim.kind === "replay") {
+    const saved = claim.result;
+    if (!saved) yield { type: "error", callId: key, seq: 1, code: "uncertain" };
+    else if (saved.files.every((file) => verifyEvidence(workspace, file))) yield* saved.events;
+    else yield { type: "error", callId: key, seq: 1, code: "stale" };
+    return;
+  }
+  const timeout = AbortSignal.timeout(limits.timeoutMs);
+  const signal = AbortSignal.any([timeout, input.signal]);
+  let result = stop(key, "cancelled", "interrupted");
+  try {
+    yield { type: "start", callId: key, seq: 1 };
+    result = await inspectTurn({ ...input, signal }, claim.turn).catch((error: unknown) => {
+      if (signal.aborted) return stop(key, "cancelled", "cancelled");
+      if (error instanceof RangeError) return stop(key, "limit", "context limit");
+      if (error instanceof ConversationChanged) return stop(key, "stale", "conversation changed");
+      return stop(key, "uncertain", "interrupted");
+    });
+    if (timeout.aborted && result.reason === "cancelled") result = stop(key, "limit", "time limit");
+  } finally {
+    finishContext(db, claim.turn, result);
+  }
+  yield* result.events.slice(1);
+}
+
+async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult> {
+  const {
+    db,
+    provider,
+    key,
+    modelId,
+    prompt,
+    workspace,
+    cwd,
+    signal,
+    state,
+    selection,
+    destination,
+  } = input;
+  const { mode, conversationId } = state;
+  const previous = contextHistory(db, {
+    conversationId,
+    destination,
+    connection: provider.kind,
+  });
+  const actions: ContextInput["actions"] = [];
+  const delivered = new Set<Evidence>();
+  let correction: string | undefined;
+  let corrections = 0;
+  const calls: Usage[] = [];
+  const repeated = repeatedActions();
+  const contextWindow = Math.min(limits.window, selection?.model.contextWindow ?? limits.window);
+  const outputTokens = Math.min(
+    limits.outputTokens,
+    selection?.budget?.reservedOutputTokens ?? limits.outputTokens,
+  );
+  let spent = 0;
+  let bytes = 0;
+  for (let position = 1; position <= limits.steps; position++) {
+    signal.throwIfAborted();
+    const history = previous.filter((entry) =>
+      entry.files.every((file) => verifyEvidence(workspace, file)),
+    );
+    const plan = history.findLast((entry) => entry.approved)?.assistant ?? null;
+    const { messages, manifest, evidence } = await buildContext({
+      workspace,
+      cwd,
+      mode,
+      prompt,
+      history,
+      ...(correction ? { correction } : {}),
+      plan,
+      actions,
+      contextWindow,
+      outputTokens,
+      signal,
+    });
+    correction = undefined;
+    for (const file of evidence) delivered.add(file);
+    const files = [...delivered];
+    if (!files.every((file) => verifyEvidence(workspace, file)))
+      return stop(key, "stale", "evidence changed");
+    const cost = reserveCost(
+      selection?.model ?? null,
+      manifest.reduce((sum, item) => sum + item.tokens, 0),
+      outputTokens,
+    );
+    if (!(spent + cost <= limits.usd)) return stop(key, "limit", "cost limit");
+    const callId = operationKeySchema.parse(`context-${fingerprint({ key, position })}`);
+    const request = generationRequestSchema.parse({
+      callId,
+      mode,
+      modelId,
+      purpose: mode === "plan" ? "plan" : "context",
+      messages,
+      maxOutputTokens: outputTokens,
+      tools: false,
+    });
+    const batch: ContextInput["actions"] = [];
+    try {
+      const stream = streamCall(
+        db,
+        provider,
+        {
+          key: callId,
+          state,
+          prompt,
+          destination,
+          connection: provider.kind,
+          selection: null,
+          parent: { turn, position },
+          request,
+        },
+        signal,
+      );
+      let raw = "";
+      for await (const event of stream) {
+        if (event.type === "error") return stop(key, event.code, event.code);
+        if (event.type === "text") {
+          bytes += Buffer.byteLength(event.text);
+          if (bytes <= limits.outputBytes) raw += event.text;
+        }
+        if (event.type === "finish") {
+          if (event.reason !== "stop" || bytes > limits.outputBytes)
+            return stop(key, "limit", "output limit");
+          calls.push(event.usage);
+          spent += event.usage.costUsd === null ? cost : Number(event.usage.costUsd);
+        }
+      }
+      signal.throwIfAborted();
+      if (calls.length !== position) return stop(key, "uncertain", "incomplete response");
+      let decision: ReturnType<typeof parseResponse>;
+      try {
+        decision = parseResponse(raw, mode);
+      } catch {
+        if (++corrections > 1) return stop(key, "invalid_response", "invalid response");
+        correction =
+          'The previous response failed validation. No additional inspection ran. Return one JSON object only, either a single action inside {"actions":[...]} or a final answer with a references array. Do not add inline citations or extra fields.';
+        continue;
+      }
+      if ("answer" in decision) {
+        try {
+          const text = verifiedAnswer(workspace, decision, files);
+          const cited = decision.references.map((ref) => {
+            const file = files.find(
+              (f) =>
+                f.path === ref.path &&
+                f.start <= ref.start &&
+                f.end >= ref.end &&
+                verifyEvidence(workspace, f),
+            );
+            if (!file) throw new Error("Evidence changed.");
+            return { ...ref, version: file.version };
+          });
+          return {
+            reason: "complete",
+            files: cited,
+            events: [
+              { type: "start", seq: 1, callId: key },
+              { type: "text", seq: 2, callId: key, text },
+              { type: "finish", seq: 3, callId: key, reason: "stop", usage: totalUsage(calls) },
+            ],
+          };
+        } catch {
+          if (++corrections > 1 || !files.every((file) => verifyEvidence(workspace, file)))
+            return stop(key, "stale", "unverified citation");
+          correction =
+            "The previous citation was outside observed ranges. Use read actions for missing ranges before submitting an answer.";
+          continue;
+        }
+      }
+      for (const action of decision.actions) {
+        signal.throwIfAborted();
+        if (actions.length >= limits.actions) return stop(key, "limit", "tool limit");
+        const result = await inspectWorkspace(workspace, action, signal).catch(() => null);
+        signal.throwIfAborted();
+        if (!result) return stop(key, "denied", "inspection denied");
+        batch.push({ action, result });
+        if (repeated(action, result)) return stop(key, "repeated", "repeated action");
+
+        actions.push({ action, result });
+      }
+    } finally {
+      recordContextStep(db, turn, position, { callId, manifest, actions: batch });
+    }
+  }
+  return stop(key, "limit", "step limit");
+}

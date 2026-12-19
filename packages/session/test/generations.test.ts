@@ -111,7 +111,7 @@ test("one turn owns the dispatch, ordered deltas recover after restart and never
 test("context steps share one parent, replay one verified answer and keep provider history separate", async () => {
   using f = await fixture();
   const { db, input } = f;
-  const context = { ...input, modelId: input.request.modelId };
+  const context = { ...input, cwd: "", modelId: input.request.modelId };
   const run = beginContext(db, context);
   if (run.kind !== "created") throw new Error(run.kind);
   expect(beginGeneration(db, input).kind).toBe("conflict");

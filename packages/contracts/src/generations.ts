@@ -98,6 +98,9 @@ export const generationEventSchema = z.discriminatedUnion("type", [
       "conflict",
       "expired",
       "limit",
+      "stale",
+      "invalid_response",
+      "repeated",
     ]),
   }),
 ]);

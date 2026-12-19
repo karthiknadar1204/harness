@@ -25,6 +25,7 @@ export type ExecCommand = {
   json: boolean;
   account: boolean;
   provider?: ProviderChoice;
+  context?: boolean;
   input: string;
 };
 
@@ -47,9 +48,10 @@ export type Command =
   | { kind: "version" }
   | { kind: "account"; action: AccountAction }
   | { kind: "provider"; action: ProviderAction }
-  | { kind: "start"; cwd: string; account: boolean; provider?: ProviderChoice };
+  | { kind: "start"; cwd: string; account: boolean; provider?: ProviderChoice; context?: boolean };
 
 const providerOptions = {
+  context: { type: "boolean" },
   provider: { type: "string" },
   model: { type: "string" },
   "base-url": { type: "string" },
@@ -57,6 +59,7 @@ const providerOptions = {
 } as const;
 
 function selection(values: {
+  context?: boolean | undefined;
   provider?: string | undefined;
   model?: string | undefined;
   "base-url"?: string | undefined;
@@ -66,6 +69,8 @@ function selection(values: {
   const baseUrl = values["base-url"];
   if (kind !== "local" && baseUrl !== undefined)
     throw new Error("--base-url requires --provider local.");
+  if (kind === undefined && values.context)
+    throw new Error("--context requires --provider or --model.");
   if (kind === undefined) return { account: values.account ?? false };
   const model = modelIdSchema.optional().safeParse(values.model);
   if (!model.success) throw new Error("--model requires an interactive creator/model ID.");
@@ -219,6 +224,7 @@ function parseExec(args: string[]): Command {
     trustRoot: values["trust-root"],
     json: values.json ?? false,
     ...selection(values),
+    context: values.context ?? false,
     requestId: key.data,
     input,
   };
@@ -255,5 +261,10 @@ export function parseCommand(args: string[]): Command {
     return { kind: "account", action };
   }
   if (values.cwd === "") throw new Error("--cwd requires a directory.");
-  return { kind: "start", cwd: values.cwd ?? process.cwd(), ...selection(values) };
+  return {
+    kind: "start",
+    cwd: values.cwd ?? process.cwd(),
+    ...selection(values),
+    context: values.context ?? false,
+  };
 }

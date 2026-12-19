@@ -33,7 +33,7 @@ function parseResult(row: Saved) {
   if (fingerprint(parsed) !== row.result_digest) throw new Error("Context receipt changed.");
   return parsed;
 }
-export function beginContext(db: Database, input: TurnInput) {
+export function beginContext(db: Database, input: TurnInput & { cwd: string }) {
   const {
     key,
     state: { conversationId, mode },
@@ -42,7 +42,7 @@ export function beginContext(db: Database, input: TurnInput) {
     destination,
     modelId,
   } = input;
-  const digest = fingerprint({ prompt, connection, destination, modelId, mode });
+  const digest = fingerprint({ prompt, connection, destination, modelId, mode, cwd: input.cwd });
   return immediate(db, () => {
     requireScope(db, "project");
     markExpired(db);
@@ -111,7 +111,12 @@ export function finishContext(db: Database, turn: Attempt, result: ContextResult
           status:
             event.code === "cancelled"
               ? "cancelled"
-              : event.code === "uncertain"
+              : event.code === "uncertain" &&
+                  db
+                    .query(
+                      "SELECT 1 FROM generations g JOIN operations step ON step.id=g.step_operation WHERE g.turn_operation=? AND step.status='uncertain'",
+                    )
+                    .get(turn.id)
                 ? "uncertain"
                 : "failed",
         } as const);
@@ -129,7 +134,13 @@ type Scope = { conversationId: string; connection: string; destination: string }
 export function contextHistory(db: Database, scope: Scope) {
   const rows = db
     .query<Saved & { prompt: string; approved_at: number | null }, [string, string, string]>(`
- SELECT prompt,result,result_digest,approved_at FROM context_runs WHERE conversation_id=? AND connection=? AND destination=? AND result IS NOT NULL AND json_extract(result,'$.reason')='complete' ORDER BY created_at DESC LIMIT 6`)
+ WITH history AS (
+ SELECT prompt,result,result_digest,approved_at,
+ row_number() OVER(ORDER BY created_at DESC,rowid DESC) AS recency,
+ row_number() OVER(ORDER BY approved_at DESC,rowid DESC) AS approval
+ FROM context_runs WHERE conversation_id=? AND connection=? AND destination=? AND result IS NOT NULL AND json_extract(result,'$.reason')='complete')
+ SELECT prompt,result,result_digest,CASE WHEN approval=1 THEN approved_at END AS approved_at
+ FROM history WHERE recency<=6 OR (approval=1 AND approved_at IS NOT NULL) ORDER BY recency`)
     .all(scope.conversationId, scope.connection, scope.destination);
   return rows
     .map((row) => {

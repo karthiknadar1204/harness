@@ -14,10 +14,7 @@ export async function usageReport(
   if (provider?.kind === "managed") {
     for (const row of recent
       .filter(
-        (r) =>
-          r.connection === "managed" &&
-          (r.usage?.costUsd == null || r.provider === "vercel") &&
-          r.status !== "failed",
+        (r) => r.connection === "managed" && (r.usage?.costUsd == null || r.provider === "vercel"),
       )
       .slice(0, 10)) {
       if (signal.aborted) break;

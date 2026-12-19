@@ -1,0 +1,53 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bundledCatalogue } from "@repo/models/catalogue";
+import { inspectWorkspace } from "@repo/tools";
+import { workspaceIdentity } from "@repo/workspace";
+import { limits, reserveCost, totalUsage } from "../src/limits.ts";
+import { repeatedActions } from "../src/repeated-actions.ts";
+
+test("a repeated literal search stops within the step budget unless the evidence changed", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-repeat-")));
+  try {
+    const workspace = { root, identity: workspaceIdentity(root), protectedRoots: [] };
+    const signal = AbortSignal.timeout(3000);
+    const repeated = repeatedActions();
+    const action = { tool: "search", path: ".", query: "money" } as const;
+    const search = async () => repeated(action, await inspectWorkspace(workspace, action, signal));
+    writeFileSync(join(root, "shop.ts"), "money = 47\n");
+    expect(await search()).toBe(false);
+    writeFileSync(join(root, "shop.ts"), "money = 42\n");
+    expect(await search()).toBe(false);
+    const other = { ...action, query: "another" };
+    expect(repeated(other, await inspectWorkspace(workspace, other, signal))).toBe(false);
+    expect(await search()).toBe(true);
+    expect(4).toBeLessThan(limits.steps);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+test("usage preserves exact dollars and unknown amounts, high costs fail before the next call", () => {
+  const reading = {
+    inputTokens: 120,
+    outputTokens: 9,
+    cacheReadTokens: 1,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
+    costUsd: "0.010000000000000001",
+  };
+  expect(totalUsage([reading, reading])).toMatchObject({
+    inputTokens: 240,
+    outputTokens: 18,
+    cacheReadTokens: 2,
+    costUsd: "0.020000000000000002",
+  });
+  expect(totalUsage([reading, { ...reading, costUsd: null }]).costUsd).toBeNull();
+  const model = bundledCatalogue().models.find((m) => m.id === "openai/gpt-5-mini");
+  if (!model) throw new Error("Expected the managed model.");
+  expect(reserveCost(model, limits.window, limits.outputTokens)).toBeLessThan(limits.usd);
+  expect(
+    reserveCost({ ...model, pricing: { ...model.pricing, input: "1" } }, 500, 1),
+  ).toBeGreaterThan(limits.usd);
+});
