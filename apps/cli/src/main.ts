@@ -1,7 +1,8 @@
 import { type Command, parseCommand } from "./args.ts";
 import { diagnostic, helpText, versionText } from "./render.ts";
+import { start } from "./startup.ts";
 
-function main(args: string[]): number {
+async function main(args: string[]): Promise<number> {
   let command: Command;
   try {
     command = parseCommand(args);
@@ -9,8 +10,15 @@ function main(args: string[]): number {
     process.stderr.write(`Error: ${diagnostic(error)}\nRun harness --help for usage.\n`);
     return 2;
   }
+
+  if (command.kind === "start") return start(command.cwd);
   process.stdout.write(command.kind === "version" ? versionText : helpText);
   return 0;
 }
 
-process.exitCode = main(Bun.argv.slice(2));
+try {
+  process.exitCode = await main(Bun.argv.slice(2));
+} catch (error) {
+  process.stderr.write(`Error: ${diagnostic(error)}\n`);
+  process.exitCode = 1;
+}

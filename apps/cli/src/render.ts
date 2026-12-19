@@ -1,3 +1,6 @@
+import { basename } from "node:path";
+import type { AgentMode } from "@repo/agent";
+import type { GitStatus, Workspace } from "@repo/workspace";
 import { version } from "../package.json";
 
 export const versionText = `harness ${version}\n`;
@@ -11,6 +14,53 @@ Show the current project and Git status after confirming the directory.
   -v, --version          Show the installed version
 `;
 
+function printable(value: string) {
+  return value.replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`,
+  );
+}
+
 export function diagnostic(error: unknown): string {
-  return error instanceof Error ? error.message : "Unable to start Harness.";
+  return error instanceof Error ? printable(error.message) : "Unable to start Harness.";
+}
+
+export function confirmDirectory(root: string): boolean {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new Error("Open an interactive terminal to confirm the project directory.");
+  }
+  process.stdout.write(`${versionText}\nDirectory  ${printable(root)}\n`);
+  const answer = prompt("Trust this directory for this run? [y/N]");
+  return /^(y|yes)$/i.test(answer?.trim() ?? "");
+}
+
+type Project = {
+  workspace: Workspace;
+  git: GitStatus | null;
+  profile: string;
+  mode: AgentMode;
+};
+
+const modes = { ask: "Ask", plan: "Plan", code: "Code" } satisfies Record<AgentMode, string>;
+
+function gitSummary(git: GitStatus | null): string[] {
+  if (!git) return ["Git        No Git repository"];
+  if (git.kind === "unknown") return ["Git        Status unknown"];
+  return [
+    `Branch     ${git.branch === null ? "Detached HEAD" : printable(git.branch)}`,
+    `Changes    ${git.hasChanges ? "Uncommitted changes" : "Clean"}`,
+  ];
+}
+
+export function renderProject({ workspace, git, profile, mode }: Project): string {
+  return [
+    "",
+    `Project    ${printable(basename(workspace.root) || workspace.root)}`,
+    `Root       ${printable(workspace.root)}`,
+    `Directory  ${printable(workspace.cwd)}`,
+    ...gitSummary(git),
+    `Profile    ${profile}`,
+    `Mode       ${modes[mode]}`,
+    "",
+  ].join("\n");
 }
