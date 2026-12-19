@@ -3,6 +3,11 @@
   "files": {
     "includes": [
       "apps/cli/**",
+      "apps/api/**",
+      "packages/account-db/**",
+      "packages/auth/**",
+      "packages/contracts/**",
+      "!!packages/account-db/migrations",
       "packages/agent/**",
       "packages/workspace/**",
       "!!**/dist",
@@ -19,8 +24,12 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "suspicious": { "noExplicitAny": "error" },
-      "style": { "noNonNullAssertion": "error" }
+      "suspicious": {
+        "noExplicitAny": "error"
+      },
+      "style": {
+        "noNonNullAssertion": "error"
+      }
     }
   }
 }
