@@ -1,0 +1,200 @@
+import type { Database } from "bun:sqlite";
+import { generationEventSchema } from "@repo/contracts/generations";
+import { fingerprint, retryWindowMs } from "@repo/contracts/operations";
+import { z } from "zod";
+import { activeCommandState } from "./commands.ts";
+import { requireScope } from "./db.ts";
+import { claimTurn, type TurnInput } from "./generations.ts";
+import { type Attempt, finishAttempt, markExpired } from "./recover.ts";
+import { immediate } from "./transaction.ts";
+
+const evidence = z.strictObject({
+  path: z.string(),
+  version: z.string(),
+  start: z.int().positive(),
+  end: z.int().positive(),
+});
+const resultSchema = z.strictObject({
+  reason: z.string(),
+  events: z.array(generationEventSchema),
+  files: z.array(evidence),
+});
+export type ContextResult = z.infer<typeof resultSchema>;
+const stepSchema = z.strictObject({
+  callId: z.string(),
+  manifest: z.array(z.strictObject({ source: z.string(), tokens: z.int().nonnegative() })),
+  actions: z.array(z.strictObject({ action: z.json(), result: z.json() })),
+});
+export type ContextStep = z.infer<typeof stepSchema>;
+type Saved = { result: string | null; result_digest: string | null };
+function parseResult(row: Saved) {
+  if (!row.result) return null;
+  const parsed = resultSchema.parse(JSON.parse(row.result));
+  if (fingerprint(parsed) !== row.result_digest) throw new Error("Context receipt changed.");
+  return parsed;
+}
+export function beginContext(db: Database, input: TurnInput) {
+  const {
+    key,
+    state: { conversationId, mode },
+    prompt,
+    connection,
+    destination,
+    modelId,
+  } = input;
+  const digest = fingerprint({ prompt, connection, destination, modelId, mode });
+  return immediate(db, () => {
+    requireScope(db, "project");
+    markExpired(db);
+    const prior = db
+      .query<Saved & { digest: string; created_at: number }, [string]>(
+        "SELECT result,result_digest,digest,created_at FROM context_runs WHERE request_key=?",
+      )
+      .get(key);
+    if (prior) {
+      if (prior.digest !== digest) return { kind: "conflict" } as const;
+      if (Date.now() - prior.created_at >= retryWindowMs) return { kind: "expired" } as const;
+      return { kind: "replay", result: parseResult(prior) } as const;
+    }
+    if (
+      db
+        .query(
+          "SELECT 1 FROM command_runs WHERE request_key=? UNION ALL SELECT 1 FROM operations WHERE kind='turn' AND request_key=? UNION ALL SELECT 1 FROM generations WHERE request_key=?",
+        )
+        .get(key, key, key)
+    )
+      return { kind: "conflict" } as const;
+    if (fingerprint(input.state) !== fingerprint(activeCommandState(db)))
+      return { kind: "changed" } as const;
+    const claim = claimTurn(db, input);
+    if (claim.kind === "busy") return claim;
+    db.run(
+      "INSERT INTO context_runs(operation_id,request_key,digest,conversation_id,connection,destination,mode,prompt,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+      [
+        claim.turn.id,
+        key,
+        digest,
+        conversationId,
+        connection,
+        destination,
+        mode,
+        prompt,
+        Date.now(),
+      ],
+    );
+    return claim;
+  });
+}
+export function recordContextStep(
+  db: Database,
+  turn: Attempt,
+  position: number,
+  value: ContextStep,
+) {
+  const data = stepSchema.parse(value);
+  const saved = db.run(
+    `INSERT INTO context_steps SELECT id,?,?,? FROM operations
+ WHERE id=? AND status='running' AND lease_token=? AND lease_until>?`,
+    [position, JSON.stringify(data), fingerprint(data), turn.id, turn.token, Date.now()],
+  );
+  if (!saved.changes) throw new Error("Context turn expired.");
+}
+export function finishContext(db: Database, turn: Attempt, result: ContextResult) {
+  const parsed = resultSchema.parse(result);
+  const event = parsed.events.at(-1);
+  if (!event || !(event.type === "finish" || event.type === "error"))
+    throw new Error("Missing context completion.");
+  const status =
+    event.type === "finish"
+      ? ({ status: "succeeded", resultId: event.callId } as const)
+      : ({
+          status:
+            event.code === "cancelled"
+              ? "cancelled"
+              : event.code === "uncertain"
+                ? "uncertain"
+                : "failed",
+        } as const);
+  immediate(db, () => {
+    if (!finishAttempt(db, turn, status)) throw new Error("Lost context claim.");
+    db.run("UPDATE context_runs SET result=?,result_digest=? WHERE operation_id=?", [
+      JSON.stringify(parsed),
+      fingerprint(parsed),
+      turn.id,
+    ]);
+  });
+}
+
+type Scope = { conversationId: string; connection: string; destination: string };
+export function contextHistory(db: Database, scope: Scope) {
+  const rows = db
+    .query<Saved & { prompt: string; approved_at: number | null }, [string, string, string]>(`
+ SELECT prompt,result,result_digest,approved_at FROM context_runs WHERE conversation_id=? AND connection=? AND destination=? AND result IS NOT NULL AND json_extract(result,'$.reason')='complete' ORDER BY created_at DESC LIMIT 6`)
+    .all(scope.conversationId, scope.connection, scope.destination);
+  return rows
+    .map((row) => {
+      const answer = parseResult(row);
+      const text = answer?.events.find((e) => e.type === "text");
+      return {
+        user: row.prompt,
+        assistant: text?.text ?? "",
+        files: answer?.files ?? [],
+        approved: row.approved_at !== null,
+      };
+    })
+    .reverse();
+}
+
+export function lastContext(db: Database, conversationId: string) {
+  const row = db
+    .query<
+      Saved & {
+        operation_id: string;
+        request_key: string;
+        mode: string;
+        approved_at: number | null;
+      },
+      [string]
+    >(`
+ SELECT operation_id,request_key,mode,result,result_digest,approved_at FROM context_runs WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1`)
+    .get(conversationId);
+  if (!row) return null;
+  const steps = db
+    .query<{ data: string; digest: string }, [string]>(
+      "SELECT data,digest FROM context_steps WHERE operation_id=? ORDER BY position",
+    )
+    .all(row.operation_id)
+    .map((saved) => {
+      const parsed = stepSchema.parse(JSON.parse(saved.data));
+      if (fingerprint(parsed) !== saved.digest) throw new Error("Context manifest changed.");
+      return parsed;
+    });
+  return {
+    id: row.operation_id,
+    key: row.request_key,
+    mode: row.mode,
+    approved: row.approved_at !== null,
+    result: parseResult(row),
+    steps,
+  };
+}
+export function approvePlan(db: Database, conversationId: string, id: string) {
+  return immediate(db, () => {
+    const latest = lastContext(db, conversationId);
+    const state = activeCommandState(db);
+    if (
+      state?.conversationId !== conversationId ||
+      state.mode !== "plan" ||
+      latest?.id !== id ||
+      latest.mode !== "plan" ||
+      latest.result?.reason !== "complete"
+    )
+      return false;
+    return (
+      db.run("UPDATE context_runs SET approved_at=COALESCE(approved_at,?) WHERE operation_id=?", [
+        Date.now(),
+        id,
+      ]).changes === 1
+    );
+  });
+}

@@ -134,7 +134,13 @@ export function commitCommand(db: Database, request: Request): Result {
   const input = commandInputSchema.parse(request.input);
   return immediate(db, () => {
     requireScope(db, "project");
-    if (db.query("SELECT 1 FROM generations WHERE request_key=?").get(key))
+    if (
+      db
+        .query(
+          "SELECT 1 FROM generations WHERE request_key=? UNION ALL SELECT 1 FROM context_runs WHERE request_key=?",
+        )
+        .get(key, key)
+    )
       return { kind: "conflict" };
     const prior = existing(db, key, input);
     if (prior) return prior;

@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import type { CommandState } from "@repo/contracts/events";
 import { type GenerationRequest, generationRequestSchema } from "@repo/contracts/generations";
-import type { ModelSelection } from "@repo/contracts/models";
+import type { ModelId, ModelSelection } from "@repo/contracts/models";
 import {
   fingerprint,
   type OperationKey,
@@ -25,11 +25,58 @@ export type GenerationInput = {
   connection: Connection;
   destination: string;
   selection: ModelSelection | null;
+  parent?: { turn: Attempt; position: number };
 };
-export type GenerationLease = { callId: OperationKey; turn: Attempt; step: Attempt };
+export type GenerationLease = {
+  callId: OperationKey;
+  turn: Attempt;
+  step: Attempt;
+  nested: boolean;
+};
 const leaseMs = 180000;
+export type TurnInput = Omit<GenerationInput, "request" | "parent"> & { modelId: ModelId };
+export function claimTurn(db: Database, input: TurnInput) {
+  const {
+    key,
+    state: { conversationId, mode },
+    modelId,
+    connection,
+    destination,
+    prompt,
+    selection,
+  } = input;
+  if (
+    db
+      .query(
+        "SELECT 1 FROM operations WHERE kind='turn' AND conversation_id=? AND status IN ('claimed','running','uncertain')",
+      )
+      .get(conversationId)
+  )
+    return { kind: "busy" } as const;
+  const turnId = randomUUID();
+  const taskId = randomUUID();
+  db.run(
+    `INSERT INTO turns(id,conversation_id,task_id,position)
+    SELECT ?,?,?,COALESCE(MAX(position),0)+1 FROM turns WHERE conversation_id=?`,
+    [turnId, conversationId, taskId, conversationId],
+  );
+  if (selection) recordSelection(db, turnId, { kind: "selected", selection });
+  else db.run("INSERT INTO model_events(turn_id,kind) VALUES(?,'legacy')", [turnId]);
+  const claim = insert(
+    db,
+    {
+      key,
+      kind: "turn",
+      intent: { mode, conversationId, prompt, modelId, taskId: null, connection, destination },
+    },
+    { turnId, conversationId },
+  );
+  const turn = startAttempt(db, claim.receipt.id, leaseMs);
+  if (!turn) throw new Error("Cannot claim the generation turn.");
+  return { kind: "created", turn } as const;
+}
 export function beginGeneration(db: Database, input: GenerationInput) {
-  const { state, prompt, connection, destination, selection } = input;
+  const { state, prompt, connection, destination } = input;
   const key = operationKeySchema.parse(input.key);
   const request = generationRequestSchema.parse(input.request);
   const { modelId, callId, mode } = request;
@@ -67,35 +114,14 @@ export function beginGeneration(db: Database, input: GenerationInput) {
       return { kind: "conflict" } as const;
     if (mode !== state.mode || fingerprint(state) !== fingerprint(activeCommandState(db)))
       return { kind: "changed" } as const;
-    if (
-      db
-        .query(
-          "SELECT 1 FROM operations WHERE kind='turn' AND conversation_id=? AND status IN ('claimed','running','uncertain')",
-        )
-        .get(conversationId)
-    )
-      return { kind: "busy" } as const;
-    const turnId = randomUUID();
-    const taskId = randomUUID();
-    db.run(
-      `INSERT INTO turns(id,conversation_id,task_id,position)
-    SELECT ?,?,?,COALESCE(MAX(position),0)+1 FROM turns WHERE conversation_id=?`,
-      [turnId, conversationId, taskId, conversationId],
-    );
-    if (selection) recordSelection(db, turnId, { kind: "selected", selection });
-    else db.run("INSERT INTO model_events(turn_id,kind) VALUES(?,'legacy')", [turnId]);
-    const claim = insert(
-      db,
-      {
-        key,
-        kind: "turn",
-        intent: { mode, conversationId, prompt, modelId, taskId: null, connection, destination },
-      },
-      { turnId, conversationId },
-    );
-    const turn = startAttempt(db, claim.receipt.id, leaseMs);
-    if (!turn) throw new Error("Cannot claim the generation turn.");
-    const stepClaim = reserveStep(db, turn, { kind: "model-call", position: 1, intent: request });
+    const parent = input.parent ?? claimTurn(db, { ...input, modelId });
+    if ("kind" in parent && parent.kind === "busy") return parent;
+    const { turn } = parent;
+    const stepClaim = reserveStep(db, turn, {
+      kind: "model-call",
+      position: input.parent?.position ?? 1,
+      intent: request,
+    });
     if (stepClaim.kind !== "created") throw new Error("Cannot reserve the model call.");
     const step = startStep(db, turn, stepClaim.receipt.id, leaseMs);
     if (!step) throw new Error("Cannot claim the model call.");
@@ -119,6 +145,9 @@ export function beginGeneration(db: Database, input: GenerationInput) {
         now,
       ],
     );
-    return { kind: "created", lease: { callId, turn, step } } as const;
+    return {
+      kind: "created",
+      lease: { callId, turn, step, nested: Boolean(input.parent) },
+    } as const;
   });
 }

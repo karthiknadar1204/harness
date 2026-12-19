@@ -1,4 +1,14 @@
 export { commitCommand, readCommandState, recentInputs } from "./commands.ts";
+export {
+  approvePlan,
+  beginContext,
+  type ContextResult,
+  type ContextStep,
+  contextHistory,
+  finishContext,
+  lastContext,
+  recordContextStep,
+} from "./context.ts";
 export { type AccountScope, openAccountJournal, openJournal } from "./db.ts";
 export { recordDecision, type ToolDecision } from "./decisions.ts";
 export { listEvents } from "./events.ts";

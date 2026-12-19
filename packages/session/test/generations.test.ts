@@ -3,14 +3,21 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generationRequestSchema } from "@repo/contracts/generations";
+import { operationKeySchema } from "@repo/contracts/operations";
 import {
   appendGeneration,
+  approvePlan,
+  beginContext,
   beginGeneration,
   commitCommand,
+  contextHistory,
+  finishContext,
+  lastContext,
   listUsage,
   openJournal,
   readCommandState,
   readGeneration,
+  recordContextStep,
 } from "../src/index.ts";
 
 async function fixture() {
@@ -99,4 +106,67 @@ test("one turn owns the dispatch, ordered deltas recover after restart and never
       },
     }).kind,
   ).toBe("conflict");
+});
+
+test("context steps share one parent, replay one verified answer and keep provider history separate", async () => {
+  using f = await fixture();
+  const { db, input } = f;
+  const context = { ...input, modelId: input.request.modelId };
+  const run = beginContext(db, context);
+  if (run.kind !== "created") throw new Error(run.kind);
+  expect(beginGeneration(db, input).kind).toBe("conflict");
+  expect(beginContext(db, context)).toMatchObject({ kind: "replay", result: null });
+  expect(beginContext(db, { ...context, prompt: "other" }).kind).toBe("conflict");
+  const usage = {
+    inputTokens: 12,
+    outputTokens: 3,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
+    costUsd: null,
+  };
+  for (const position of [1, 2]) {
+    const callId = operationKeySchema.parse(`step-${position}`);
+    const step = beginGeneration(db, {
+      ...input,
+      key: callId,
+      request: { ...input.request, callId },
+      parent: { turn: run.turn, position },
+    });
+    if (step.kind !== "created") throw new Error(step.kind);
+    appendGeneration(db, step.lease, { type: "start", seq: 1, callId });
+    appendGeneration(db, step.lease, { type: "finish", seq: 2, callId, reason: "stop", usage });
+    recordContextStep(db, run.turn, position, {
+      callId,
+      manifest: [{ source: "prompt", tokens: 10 }],
+      actions: [],
+    });
+  }
+  const callId = input.key;
+  finishContext(db, run.turn, {
+    reason: "complete",
+    events: [
+      { type: "start", seq: 1, callId },
+      { type: "text", seq: 2, callId, text: "answer" },
+      { type: "finish", seq: 3, callId, usage, reason: "stop" },
+    ],
+    files: [],
+  });
+  using reopened = await openJournal(f.options);
+  expect(beginContext(reopened, context)).toMatchObject({
+    kind: "replay",
+    result: { reason: "complete" },
+  });
+  const scope = {
+    ...input.state,
+    connection: context.connection,
+    destination: context.destination,
+  };
+  expect(lastContext(reopened, scope.conversationId)?.steps).toHaveLength(2);
+  expect(contextHistory(reopened, scope)).toMatchObject([
+    { user: "test", assistant: "answer", approved: false },
+  ]);
+  expect(contextHistory(reopened, { ...scope, destination: "other" })).toEqual([]);
+  expect(approvePlan(reopened, scope.conversationId, run.turn.id)).toBe(false);
+  expect(listUsage(reopened, scope.conversationId)).toHaveLength(2);
 });

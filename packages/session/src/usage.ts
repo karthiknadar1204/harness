@@ -77,7 +77,7 @@ function finish(
   lease: GenerationLease,
   outcome: Parameters<typeof finishAttempt>[2],
 ) {
-  for (const claim of [lease.step, lease.turn]) {
+  for (const claim of lease.nested ? [lease.step] : [lease.step, lease.turn]) {
     if (!finishAttempt(db, claim, outcome)) throw new Error("Model call lease expired.");
   }
 }
