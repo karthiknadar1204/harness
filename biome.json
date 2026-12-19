@@ -8,6 +8,8 @@
       "packages/auth/**",
       "packages/contracts/**",
       "packages/models/**",
+      "packages/policy/**",
+      "packages/tools/**",
       "packages/session/**",
       "!!packages/account-db/migrations",
       "packages/agent/**",

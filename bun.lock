@@ -42,6 +42,7 @@
         "@repo/contracts": "workspace:*",
         "@repo/models": "workspace:*",
         "@repo/session": "workspace:*",
+        "@repo/tools": "workspace:*",
         "@repo/workspace": "workspace:*",
         "zod": "4.6.7",
       },
@@ -179,12 +180,42 @@
         "typescript": "7.0.2",
       },
     },
+    "packages/policy": {
+      "name": "@repo/policy",
+      "version": "0.1.0",
+      "dependencies": {
+        "@repo/contracts": "workspace:*",
+        "@repo/workspace": "workspace:*",
+        "ignore": "7.0.5",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@repo/typescript-config": "workspace:*",
+        "@types/bun": "1.3.3",
+        "typescript": "7.0.2",
+      },
+    },
     "packages/session": {
       "name": "@repo/session",
       "version": "0.1.0",
       "dependencies": {
         "@repo/contracts": "workspace:*",
         "@repo/models": "workspace:*",
+        "@repo/workspace": "workspace:*",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@repo/typescript-config": "workspace:*",
+        "@types/bun": "1.3.3",
+        "typescript": "7.0.2",
+      },
+    },
+    "packages/tools": {
+      "name": "@repo/tools",
+      "version": "0.1.0",
+      "dependencies": {
+        "@repo/contracts": "workspace:*",
+        "@repo/policy": "workspace:*",
         "@repo/workspace": "workspace:*",
         "zod": "4.6.7",
       },
@@ -522,7 +553,11 @@
 
     "@repo/models": ["@repo/models@workspace:packages/models"],
 
+    "@repo/policy": ["@repo/policy@workspace:packages/policy"],
+
     "@repo/session": ["@repo/session@workspace:packages/session"],
+
+    "@repo/tools": ["@repo/tools@workspace:packages/tools"],
 
     "@repo/typescript-config": ["@repo/typescript-config@workspace:packages/typescript-config"],
 
@@ -726,7 +761,7 @@
 
     "hono": ["hono@5.0.3", "", {}, "sha512-2xMH6gh8+aX9cAOtx+IflNZIwEHP5tvs7ENACWW07kyAIAdSqKl3XkfcTvZLfIgmAuPvhOSVcCW6toMOMpHANw=="],
 
-    "ignore": ["ignore@5.3.2", "", {}, "sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g=="],
+    "ignore": ["ignore@7.0.5", "", {}, "sha512-Hs59xBNfUIunMFgWAbGX5cq6893IbWg4KnrjbYwX3tx0ztorVgTDA6B2sxf8ejHJ4wz8BqGUMYlnzNBer5NvGg=="],
 
     "import-meta-resolve": ["import-meta-resolve@4.2.0", "", {}, "sha512-Iqv2fzaTQN28s/FwZAoFq0ZSs/7hMAHJVX+w8PZl3cY19Pxk6jFFalxQoIfW2826i/fDLXv8IiEZRIT0lDuWcg=="],
 
@@ -919,6 +954,8 @@
     "@eslint/config-array/minimatch": ["minimatch@11.0.19", "", { "dependencies": { "@isaacs/nonrecursive-glob-match": "^1.1.8", "brace-expansion": "^5.0.12" } }, "sha512-k74Kq8GIMPEh/ygepGxIYNv/AMT1lf98ckFRB9HnSAkGdEjyXih2Y+kb/jGLU8myZtadZa2ldDunKROH4rEn6Q=="],
 
     "@jridgewell/remapping/@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
+
+    "eslint/ignore": ["ignore@5.3.2", "", {}, "sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g=="],
 
     "eslint-plugin-react-hooks/@babel/core": ["@babel/core@7.29.21", "", { "dependencies": { "@babel/code-frame": "^7.29.20", "@babel/generator": "^7.29.21", "@babel/helper-compilation-targets": "^7.29.17", "@babel/helper-module-transforms": "^7.29.20", "@babel/helpers": "^7.29.20", "@babel/parser": "^7.29.21", "@babel/template": "^7.29.17", "@babel/traverse": "^7.29.20", "@babel/types": "^7.29.20", "@jridgewell/remapping": "^2.3.5", "convert-source-map": "^2.0.0", "debug": "^4.1.0", "gensync": "^1.0.0-beta.2", "json5": "^2.2.3", "semver": "^6.3.1" } }, "sha512-WD4kaNmOSQGaxkOK22xRSuTBuiMmzUkyikrdDB7chb6WGJjhK+WGoKDWzZYMP7cq7/NLKLhRILEjkS04CgDSxg=="],
 
