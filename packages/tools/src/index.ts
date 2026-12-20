@@ -14,6 +14,7 @@ export { type CheckResult, executeCheck } from "./exec.ts";
 export { type PendingTool, startTool, type ToolResult } from "./executor.ts";
 export { hookGrants, hookList, prepareHook } from "./hooks.ts";
 export { type Inspection, inspectionSchema, inspectWorkspace, rangeSchema } from "./inspection.ts";
+export { mcpServers, prepareMcp } from "./mcp/actions.ts";
 export { projectDiagnostics } from "./navigation.ts";
 export { preparePatch, validateEdits } from "./patch.ts";
 export { parseTool, registry, type ToolCall } from "./registry.ts";
