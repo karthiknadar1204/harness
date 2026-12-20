@@ -8,7 +8,7 @@ export const historyIdSchema = z.uuid();
 export const messageIdSchema = z.string().regex(/^[a-f0-9]{32}$/);
 export const historyRevisionSchema = z.int().positive().max(2147483647);
 
-const hidden = /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n\t]/u;
+const hidden = /[\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n\t]/u;
 const absolutePath =
   /(?:^|[\s"'`(=:[<>,])(?:\/[^\s/]|\/{2,}[^/\s]|[a-z]:[\\/]|\\\\[^\s\\]|~\/)|file:\/\//iu;
 const privateBlock =
@@ -18,9 +18,7 @@ export function redactHistoryText(text: string) {
   if (privateBlock.test(text)) return "[REDACTED]";
   return filterSecrets(text)
     .split("\n")
-    .map((line) =>
-      !line.isWellFormed() || hidden.test(line) || absolutePath.test(line) ? "[REDACTED]" : line,
-    )
+    .map((line) => (hidden.test(line) || absolutePath.test(line) ? "[REDACTED]" : line))
     .join("\n");
 }
 

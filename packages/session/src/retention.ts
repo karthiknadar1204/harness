@@ -8,6 +8,7 @@ import { writeActiveState } from "./command-state.ts";
 import { retireRequests } from "./erased.ts";
 import { markExpired } from "./recover.ts";
 import { requireCurrentConversation, requireSettledWorkspace } from "./resume.ts";
+import { pauseInheritedShares } from "./sharing.ts";
 import { immediate } from "./transaction.ts";
 
 function inspect(db: Database, expected: CommandState, id: string) {
@@ -37,6 +38,7 @@ function inspect(db: Database, expected: CommandState, id: string) {
 
 function purge(db: Database, id: string) {
   db.exec("PRAGMA secure_delete=ON");
+  pauseInheritedShares(db, id);
   retireRequests(db, id);
   db.run("DELETE FROM verification_reports WHERE conversation_id=?", [id]);
   db.run("DELETE FROM process_runs WHERE conversation_id=?", [id]);

@@ -126,10 +126,10 @@ test("v10 history upgrades and compacts only newly eligible pairs across restart
   const first = complete("Keep the currency unchanged.\napi_key=private-value");
   const second = complete("Add tax.");
   db.exec(
-    "DROP TABLE action_runs; DROP TABLE hook_grants; DROP TABLE memory_revisions; DROP TABLE memory_topics; DROP TABLE learning_jobs; DROP TABLE learning_settings; DROP TABLE context_summaries; DROP INDEX summary_candidates; PRAGMA user_version=10",
+    "DROP TABLE history_shares; DROP TABLE action_runs; DROP TABLE hook_grants; DROP TABLE memory_revisions; DROP TABLE memory_topics; DROP TABLE learning_jobs; DROP TABLE learning_settings; DROP TABLE context_summaries; DROP INDEX summary_candidates; PRAGMA user_version=10",
   );
   using upgraded = await openJournal(j.options);
-  expect(upgraded.query("PRAGMA user_version").get()).toEqual({ user_version: 14 });
+  expect(upgraded.query("PRAGMA user_version").get()).toEqual({ user_version: 15 });
   expect(compactContext(upgraded, scope, collect)).toBeNull();
   complete("Check totals.");
   const previous = compactContext(db, scope, collect);

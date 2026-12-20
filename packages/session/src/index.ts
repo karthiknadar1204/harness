@@ -84,6 +84,14 @@ export { prepareDeletion } from "./retention.ts";
 export { beginReview, dismissReview, pendingReviews } from "./reviews.ts";
 export { searchHistory } from "./search.ts";
 export {
+  approvedShare,
+  historyShare,
+  pauseShare,
+  type ShareScope,
+  settleShare,
+  shareMessages,
+} from "./sharing.ts";
+export {
   compactContext,
   eligibleSummaryCount,
   latestSummaryScope,

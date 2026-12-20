@@ -14,6 +14,7 @@ import summaries from "../migrations/0011.sql" with { type: "text" };
 import learning from "../migrations/0012.sql" with { type: "text" };
 import assessment from "../migrations/0013.sql" with { type: "text" };
 import actions from "../migrations/0014.sql" with { type: "text" };
+import sharing from "../migrations/0015.sql" with { type: "text" };
 import { backUpJournal, migrationBackups } from "./backup.ts";
 
 const migrations = [
@@ -31,6 +32,7 @@ const migrations = [
   learning,
   assessment,
   actions,
+  sharing,
 ];
 
 export const journalVersion = migrations.length;

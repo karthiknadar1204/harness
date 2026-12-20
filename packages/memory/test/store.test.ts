@@ -95,7 +95,9 @@ test("upgrades preserve active and withdrawn revisions, then remove obsolete sna
         ...reviewed(other),
       }),
     );
-    p.db.exec("DROP TABLE action_runs; DROP TABLE hook_grants; PRAGMA user_version=13");
+    p.db.exec(
+      "DROP TABLE history_shares; DROP TABLE action_runs; DROP TABLE hook_grants; PRAGMA user_version=13",
+    );
     using current = await openJournal(p.options);
     const backup = `${p.db.filename}.v13.backup`;
     expect(existsSync(backup)).toBeTrue();

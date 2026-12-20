@@ -15,11 +15,17 @@ import { generationRequestSchema } from "@repo/contracts/generations";
 import { conversationExport, type ExportFormat } from "../src/export.ts";
 import {
   appendGeneration,
+  approvedShare,
   beginGeneration,
   forkConversation,
+  historyShare,
   openJournal,
+  pauseShare,
+  prepareDeletion,
   readCommandState,
   resumeConversation,
+  settleShare,
+  shareMessages,
 } from "../src/index.ts";
 
 async function project() {
@@ -184,4 +190,63 @@ test("fork exports preserve lineage without later parent messages", async () => 
     ],
   });
   expect(snapshot.entries).toHaveLength(4);
+});
+
+test("sharing journals keep one approved owner-specific snapshot until acknowledgment or pause", async () => {
+  using f = await project();
+  exchange(f.db, "visible\nkey in /home/me/secret\nAPI_KEY=private-value", "answer");
+  const entries = shareMessages(f.db, f.state);
+  expect(entries.map((row) => row.text)).toEqual(["visible\n[REDACTED]\n[REDACTED]", "answer"]);
+  const account = { origin: "https://app.example", userId: "first" };
+  const scope = { conversationId: f.state.conversationId, account };
+  const upload = {
+    exportId: crypto.randomUUID(),
+    revision: 1,
+    messages: [{ id: "a".repeat(32), role: "assistant" as const, text: "answer" }],
+  };
+  expect(historyShare(f.db, scope)).toBeNull();
+  const queued = approvedShare(f.db, scope, null, upload);
+  using other = await openJournal(f.options);
+  expect(historyShare(other, scope)?.pending).toEqual(upload);
+  expect(historyShare(other, { ...scope, account: { ...account, userId: "second" } })).toBeNull();
+  expect(
+    historyShare(other, { ...scope, account: { ...account, origin: "https://other.example" } }),
+  ).toBeNull();
+  expect(() => approvedShare(other, scope, null, upload)).toThrow("Sharing changed");
+  expect(() => approvedShare(other, scope, queued, { ...upload, revision: 2 })).toThrow(
+    "Sharing changed",
+  );
+  expect(settleShare(other, scope, queued, "confirmed")).toBe(true);
+  expect(historyShare(f.db, scope)).toMatchObject({
+    phase: "confirmed",
+    revision: 1,
+    pending: null,
+  });
+  const previous = historyShare(other, scope);
+  const next = approvedShare(f.db, scope, previous?.checksum ?? null, { ...upload, revision: 2 });
+  expect(pauseShare(other, scope)).toBe(true);
+  expect(settleShare(f.db, scope, next, "confirmed")).toBe(false);
+  expect(historyShare(f.db, scope)).toMatchObject({ phase: "paused", pending: null });
+  f.db.run("UPDATE history_shares SET revision=99");
+  expect(() => historyShare(f.db, scope)).toThrow("changed");
+});
+
+test("local deletion clears queued payloads and cancels snapshots that inherited the deleted source", async () => {
+  using f = await project();
+  exchange(f.db, "message", "answer");
+  const account = { origin: "https://app.example", userId: "user" };
+  const scope = { conversationId: f.state.conversationId, account };
+  const upload = {
+    exportId: crypto.randomUUID(),
+    revision: 1,
+    messages: [{ id: "a".repeat(32), role: "user" as const, text: "message" }],
+  };
+  approvedShare(f.db, scope, null, upload);
+  const fork = forkConversation(f.db, f.state);
+  const branch = { conversationId: fork.conversationId, account };
+  approvedShare(f.db, branch, null, { ...upload, exportId: crypto.randomUUID() });
+  prepareDeletion(f.db, fork, f.state.conversationId).respond();
+  expect(historyShare(f.db, scope)).toBeNull();
+  expect(historyShare(f.db, branch)).toMatchObject({ phase: "paused", pending: null });
+  expect(shareMessages(f.db, fork)).toEqual([]);
 });
