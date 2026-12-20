@@ -3,7 +3,7 @@ import { filterSecrets } from "@repo/policy";
 export type Verdict = "fixed" | "passed" | "regressed" | "pre-existing" | "skipped" | "unverified";
 export type Failure = { path: string; name: string; diagnostic: string };
 type Execution = { kind: string; exitCode: number | null; stderr: string };
-type Comparison = { verdict: Verdict; failures: Failure[]; detail: string };
+type Comparison = { verdict: Verdict; failures: Failure[]; detail: string; fixed?: string[] };
 
 function diagnostic(text: string) {
   return filterSecrets(text)
@@ -87,7 +87,11 @@ export function compareCheck(path: string, baseline: Execution, candidate: Execu
     return outcome("skipped", "Some tests did not run.");
   for (const name of before.failures.keys())
     if (!after.passed.has(name)) return outcome("unverified", "A failing test disappeared.");
-  if (before.failures.size) return outcome("fixed", "Previously failing tests now pass.");
+  if (before.failures.size)
+    return {
+      ...outcome("fixed", "Previously failing tests now pass."),
+      fixed: [...before.failures.keys()],
+    };
   return outcome("passed", "Passed before and after the change.");
 }
 

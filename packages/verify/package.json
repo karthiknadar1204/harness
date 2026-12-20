@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@repo/contracts": "workspace:*",
+    "@repo/learning": "workspace:*",
     "@repo/policy": "workspace:*",
     "@repo/session": "workspace:*",
     "@repo/tools": "workspace:*",

@@ -43,6 +43,8 @@
         "@repo/agent": "workspace:*",
         "@repo/context": "workspace:*",
         "@repo/contracts": "workspace:*",
+        "@repo/learning": "workspace:*",
+        "@repo/memory": "workspace:*",
         "@repo/models": "workspace:*",
         "@repo/session": "workspace:*",
         "@repo/tools": "workspace:*",
@@ -119,6 +121,7 @@
       "dependencies": {
         "@repo/context": "workspace:*",
         "@repo/contracts": "workspace:*",
+        "@repo/memory": "workspace:*",
         "@repo/models": "workspace:*",
         "@repo/policy": "workspace:*",
         "@repo/session": "workspace:*",
@@ -192,6 +195,41 @@
         "eslint-plugin-react-hooks": "7.1.1",
         "eslint-plugin-turbo": "2.10.12",
         "globals": "17.12.0",
+      },
+    },
+    "packages/learning": {
+      "name": "@repo/learning",
+      "version": "0.1.0",
+      "dependencies": {
+        "@repo/contracts": "workspace:*",
+        "@repo/memory": "workspace:*",
+        "@repo/policy": "workspace:*",
+        "@repo/session": "workspace:*",
+        "@repo/tools": "workspace:*",
+        "@repo/workspace": "workspace:*",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@repo/typescript-config": "workspace:*",
+        "@types/bun": "1.3.3",
+        "typescript": "7.0.2",
+      },
+    },
+    "packages/memory": {
+      "name": "@repo/memory",
+      "version": "0.1.0",
+      "dependencies": {
+        "@repo/contracts": "workspace:*",
+        "@repo/policy": "workspace:*",
+        "@repo/session": "workspace:*",
+        "@repo/tools": "workspace:*",
+        "@repo/workspace": "workspace:*",
+        "zod": "4.6.7",
+      },
+      "devDependencies": {
+        "@repo/typescript-config": "workspace:*",
+        "@types/bun": "1.3.3",
+        "typescript": "7.0.2",
       },
     },
     "packages/models": {
@@ -282,6 +320,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@repo/contracts": "workspace:*",
+        "@repo/learning": "workspace:*",
         "@repo/policy": "workspace:*",
         "@repo/session": "workspace:*",
         "@repo/tools": "workspace:*",
@@ -610,6 +649,10 @@
     "@repo/contracts": ["@repo/contracts@workspace:packages/contracts"],
 
     "@repo/eslint-config": ["@repo/eslint-config@workspace:packages/eslint-config"],
+
+    "@repo/learning": ["@repo/learning@workspace:packages/learning"],
+
+    "@repo/memory": ["@repo/memory@workspace:packages/memory"],
 
     "@repo/models": ["@repo/models@workspace:packages/models"],
 

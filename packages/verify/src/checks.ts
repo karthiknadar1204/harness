@@ -1,8 +1,9 @@
 import type { Database } from "bun:sqlite";
 import type { CommandState } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
+import { type FixedCheck, saveVerification } from "@repo/learning";
 import { decide } from "@repo/policy";
-import { pendingRun, readCommandState, readEdit, recordDecision, saveReport } from "@repo/session";
+import { pendingRun, readCommandState, readEdit, recordDecision } from "@repo/session";
 import { executeCheck, registry, type ToolWorkspace } from "@repo/tools";
 import { sandboxImage } from "@repo/workspace/sandbox";
 import { prepareCopies } from "./baseline.ts";
@@ -23,6 +24,7 @@ export type VerificationResult = {
   text: string;
   failures: Failure[];
   changed: string[];
+  learning?: "proposed";
 };
 const timeLimit = 90_000;
 const { timeoutMs, limitBytes: maxOutputBytes } = registry.run;
@@ -74,7 +76,12 @@ function receipt(run: Awaited<ReturnType<typeof executeCheck>>) {
   return `${status} · ${run.durationMs} ms · /logs ${run.id}`;
 }
 
-async function runChecks(context: VerificationContext, copies: Copies, notes: string[]) {
+async function runChecks(
+  context: VerificationContext,
+  copies: Copies,
+  notes: string[],
+  fixed: FixedCheck[],
+) {
   const { db, state } = context;
   const signal = AbortSignal.any([context.signal, AbortSignal.timeout(timeLimit)]);
   const outcomes: Verdict[] = copies.skipped.length ? ["skipped"] : [];
@@ -102,6 +109,7 @@ async function runChecks(context: VerificationContext, copies: Copies, notes: st
     notes.push(`  Edited    ${receipt(candidate)}`);
     if (candidate.kind !== "completed") return { verdict: "unverified" as const, failures: [] };
     const result = compareCheck(path, baseline, candidate);
+    for (const name of result.fixed ?? []) fixed.push({ path, name });
     notes.push(`  ${result.verdict} · ${result.detail}`);
     outcomes.push(result.verdict);
     failures.push(...result.failures);
@@ -118,7 +126,6 @@ export function prepareVerification(
   const { db, workspace, signal, state } = context;
   const ids = [...turnIds];
   if (!ids[0] || ids.length > 3) throw new CopyError("Select an applied edit to verify.");
-  const turn = ids[0];
   const snapshot = () => authorized(context, ids, selection, independent);
   const copies = snapshot();
   const review = {
@@ -148,6 +155,7 @@ export function prepareVerification(
     if (settled) throw new CopyError("This verification was already reviewed.");
     settled = true;
     const { changed } = copies;
+    const fixed: FixedCheck[] = [];
     const notes = [
       `Turn ${ids.join(" + ")}`,
       `Changed files · ${changed.map((path) => JSON.stringify(path)).join(", ")}`,
@@ -168,8 +176,15 @@ export function prepareVerification(
         report.length <= 8192
           ? report
           : `${report.slice(0, 8100).toWellFormed()}\n… Report truncated. Inspect /logs.`;
-      saveReport(db, state, turn, text);
-      return { text, verdict, failures, changed };
+      const review = saveVerification(db, state, {
+        turnIds: ids,
+        signal,
+        verdict,
+        text,
+        fixed,
+        copies,
+      });
+      return { text, verdict, failures, changed, ...review };
     };
     if (!copies.tests.length)
       return save("skipped", "No runnable tests found in the selected inputs.", []);
@@ -225,7 +240,7 @@ export function prepareVerification(
         if (!matches()) return save("unverified", "The approved inputs changed during setup.", []);
         notes.push(...copies.packages.map((pkg) => `Dependency · ${pkg.name}@${pkg.version}`));
       }
-      const result = await runChecks(context, prepared, notes);
+      const result = await runChecks(context, prepared, notes, fixed);
       if (!matches())
         return save("unverified", "The checkout or Git index changed during verification.", []);
       if (signal.aborted) return save("unverified", "Verification cancelled.", []);

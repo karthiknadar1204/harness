@@ -1,0 +1,65 @@
+import type { Database } from "bun:sqlite";
+import { filterSecrets } from "@repo/policy";
+import { immediate, readTransaction, requireScope } from "@repo/session";
+import type { ToolWorkspace } from "@repo/tools";
+import { applicable, requireWorkspace } from "./invalidate.ts";
+import { approved, type Lesson } from "./store.ts";
+
+const generic = new Set(
+  "and are bun can changes change check checks code does explain file files find fix for from has have how inspect into its now only please read review run should show src spec test tests that the this use used value verify was what when where which why with work you your".split(
+    " ",
+  ),
+);
+
+function words(input: string) {
+  const words =
+    input
+      .normalize("NFKC")
+      .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+      .toLowerCase()
+      .match(/\p{L}[\p{L}\d]{2,}/gu) ?? [];
+  return new Set(
+    words.filter((word) => !generic.has(word)).map((word) => word.replace(/(?<=\p{L}{4})s$/u, "")),
+  );
+}
+
+function rank(lesson: Lesson, query: string, terms: Set<string>) {
+  const { files, checks } = lesson.evidence;
+  const paths = [...files, ...checks].map((file) => file.path);
+  const path = paths.find((path) => query.includes(path.toLowerCase()));
+  const topics = words([...paths, ...checks.map((test) => test.name), lesson.text].join(" "));
+  const matches = [...terms].filter((term) => topics.has(term));
+  if (!path && !matches.length) return null;
+  return {
+    ...lesson,
+    reason: path ? `Matched file ${path}` : `Matched terms: ${matches.slice(0, 4).join(", ")}`,
+    score: (path ? 1 : 0) + matches.length / Math.max(1, terms.size),
+  };
+}
+
+export function search(
+  db: Database,
+  workspace: ToolWorkspace,
+  query: string,
+  projectId: string | null,
+) {
+  const transaction = projectId === null ? immediate : readTransaction;
+  return transaction(db, () => {
+    requireScope(db, "project");
+    if (!db.query("SELECT 1 FROM learning_settings WHERE id=1 AND recall=1").get()) return [];
+    requireWorkspace(workspace);
+    const prompt = filterSecrets(query);
+    const terms = words(prompt);
+    const lower = prompt.toLowerCase();
+    const result = [];
+    for (const lesson of approved(db, projectId)) {
+      if (!applicable(db, workspace, lesson, projectId)) continue;
+      const match = rank(lesson, lower, terms);
+      if (match) result.push(match);
+    }
+    requireWorkspace(workspace);
+    return result
+      .sort((a, b) => b.score - a.score || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+      .slice(0, 3);
+  });
+}

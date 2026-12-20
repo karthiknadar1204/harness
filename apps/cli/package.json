@@ -17,6 +17,8 @@
     "@repo/agent": "workspace:*",
     "@repo/context": "workspace:*",
     "@repo/contracts": "workspace:*",
+    "@repo/learning": "workspace:*",
+    "@repo/memory": "workspace:*",
     "@repo/models": "workspace:*",
     "@repo/session": "workspace:*",
     "@repo/tools": "workspace:*",
