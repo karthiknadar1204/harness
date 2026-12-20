@@ -3,7 +3,23 @@ import { filterSecrets } from "@repo/policy";
 import { immediate, readTransaction, requireScope } from "@repo/session";
 import type { ToolWorkspace } from "@repo/tools";
 import { applicable, requireWorkspace } from "./invalidate.ts";
-import { approved, type Lesson } from "./store.ts";
+import { approved, type Lesson, revisions } from "./store.ts";
+
+export function selectedLesson(
+  db: Database,
+  workspace: ToolWorkspace,
+  id: string,
+  revision: number | null,
+) {
+  return immediate(db, () => {
+    requireScope(db, "project");
+    if (!db.query("SELECT 1 FROM learning_settings WHERE id=1 AND recall=1").get()) return null;
+    requireWorkspace(workspace);
+    const lesson = revisions(db, id).find((row) => row.status === "approved");
+    if (!lesson || (revision !== null && revision !== lesson.revision)) return null;
+    return applicable(db, workspace, lesson, null) ? lesson : null;
+  });
+}
 
 const generic = new Set(
   "and are bun can changes change check checks code does explain file files find fix for from has have how inspect into its now only please read review run should show src spec test tests that the this use used value verify was what when where which why with work you your".split(

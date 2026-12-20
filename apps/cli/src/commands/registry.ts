@@ -5,6 +5,7 @@ import {
   commandStatus,
   failedCommand,
   type InferenceBudget,
+  regressionRequest,
   resolveModel,
   runCommand,
   runContext,
@@ -254,6 +255,11 @@ export async function openController({
         );
     },
     inference: () => inference,
+    canGenerate(input: string, state: CommandState) {
+      if (!inference) return false;
+      if (!input.trimStart().startsWith("/")) return true;
+      return state.mode === "code" && inference.withContext && regressionRequest.test(input.trim());
+    },
     usage: (state: CommandState, signal: AbortSignal) =>
       usageReport(db, state.conversationId, provider, signal),
     verify(state: CommandState, signal: AbortSignal, ids: readonly string[], test: string | null) {

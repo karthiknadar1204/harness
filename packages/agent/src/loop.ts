@@ -31,6 +31,12 @@ import { prepareHistory } from "./continuity.ts";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
+import {
+  regressionEdit,
+  regressionLesson,
+  regressionRequest,
+  regressionTarget,
+} from "./modes/regression.ts";
 import { recall } from "./recall.ts";
 import {
   inspectionLimit,
@@ -167,6 +173,11 @@ async function inspectTurn(
   const capacity = requestLimits(selection, input.localWindow, limits);
   if (!capacity) return stop(key, "unavailable", "unknown model limits");
   const { contextWindow, outputTokens } = capacity;
+  const testing = regressionRequest.test(prompt.trim());
+  const target = testing && mode === "code" ? regressionTarget(db, workspace, prompt) : null;
+  if (testing && !target)
+    return stop(key, "stale", "Select a current approved lesson and enable memory in Code mode.");
+  if (target) question = { prompt: target.prompt };
   const retrieval = await input.retrieval.map(cwd, question.prompt, signal);
   const historyForStep = prepareHistory({
     db,
@@ -181,8 +192,12 @@ async function inspectTurn(
     inputLimit: inputAllowance(contextWindow, outputTokens, 0).inputLimit,
     explicitPage: Boolean(question.reference),
   });
-  const recallForStep = () =>
-    question.reference ? [] : recall(db, workspace, input.scope, question.prompt);
+  const recallForStep = () => {
+    if (question.reference) return [];
+    return target
+      ? regressionLesson(db, workspace, target)
+      : recall(db, workspace, input.scope, question.prompt);
+  };
   const actions: ContextInput["actions"] = [];
   const reopen = reopenMissing();
   let correction: string | undefined;
@@ -194,6 +209,7 @@ async function inspectTurn(
   for (let position = 1; budget.steps < limits.steps; position++) {
     signal.throwIfAborted();
     const lessons = recallForStep();
+    if (target && !lessons.length) return stop(key, "stale", "Regression lesson changed.");
     const { omissions, ...prior } = historyForStep(lessons);
     const final = answerOnly || budget.steps + 1 === limits.steps;
     const format =
@@ -231,6 +247,7 @@ async function inspectTurn(
       signal,
     });
     correction = undefined;
+    if (target && !memory.length) throw new ContextLimitError("Regression lesson");
     const blocked = inspectionLimit(final, actions, files);
     if (blocked) return stop(key, blocked.code, blocked.reason);
     if (!files.every((file) => verifyEvidence(workspace, file)))
@@ -299,6 +316,13 @@ async function inspectTurn(
       }
       if ("answer" in decision) {
         const edits = decision.edits ?? [];
+        if (target && !regressionEdit(target, edits)) {
+          if (++corrections > 1)
+            return stop(key, "invalid_response", "Expected an additive regression test.");
+          correction =
+            "Keep the original line unchanged. Append a newline and a new test with an expect assertion to that line in the selected test file.";
+          continue;
+        }
         try {
           const answer = verifiedAnswer(
             workspace,

@@ -9,6 +9,7 @@ export {
   promptLimits,
 } from "./limits.ts";
 export { runContext } from "./loop.ts";
+export { regressionRequest } from "./modes/regression.ts";
 export { repairSession } from "./repair.ts";
 export { recoveryActions } from "./resume.ts";
 export { ConversationChanged, runGeneration } from "./run.ts";

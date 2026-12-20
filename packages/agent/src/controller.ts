@@ -82,6 +82,7 @@ const tools = [
   "/memory history <id>         List revisions",
   "/memory rollback <id> <n>    Restore a prior approved version",
   "/memory expand <id>          Share with verified linked Git worktrees",
+  "/memory test <id>            Propose a regression test in Code mode with --context",
   "/memory expire <id>          Withdraw an active revision",
   "/memory suppress <id>        Block future proposals for the same topic",
   "/memory delete <id>          Delete the lesson and all revisions",

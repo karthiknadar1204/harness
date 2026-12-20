@@ -96,7 +96,7 @@ export async function runExec(command: ExecCommand) {
       controller.inference(),
     );
   }
-  if (controller.inference() && !input.data.trimStart().startsWith("/"))
+  if (controller.inference() && controller.canGenerate(input.data, controller.readState()))
     return await streamOutput(controller, command, input.data);
   const { events } = controller.execute(input.data, command.requestId, null);
   return await writeResult(events, command.json, controller.inference());

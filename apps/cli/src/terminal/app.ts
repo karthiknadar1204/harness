@@ -359,10 +359,7 @@ export async function runTerminal(controller: Controller, initial: CommandState,
       }
       if (toolName(input)) return beginTool(input);
       const key = operationKeySchema.parse(crypto.randomUUID());
-      if (
-        input.trim() === "/usage" ||
-        (!input.trimStart().startsWith("/") && controller.inference())
-      ) {
+      if (input.trim() === "/usage" || controller.canGenerate(input, state)) {
         const abort = new AbortController();
         return track(abort, request(input, key, abort.signal));
       }

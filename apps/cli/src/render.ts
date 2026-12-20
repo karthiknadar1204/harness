@@ -43,6 +43,7 @@ Context runs save filtered excerpts, inspections and model calls in the local jo
   /learning [on|pause|run]     Opt into local reviews of verified fixes
   /memory review [id]          Review evidence before approving a lesson
   /memory why                  Explain recall in the latest context request
+  /memory test <id>            Propose a regression test with Code and --context
   /memory on|off               Control recall independently from learning
 
   login                  Sign in through a browser
