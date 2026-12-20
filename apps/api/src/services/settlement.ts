@@ -9,6 +9,7 @@ import {
 import type { GenerationRequest, GenerationStatus } from "@repo/contracts/generations";
 import {
   GatewayRejection,
+  gatewaySession,
   gatewayUsage,
   type ManagedGateway,
   managedProvider,
@@ -29,10 +30,12 @@ export async function dispatch({ db, gateway, attempt, request, stream }: Dispat
   const stop = new AbortController();
   const signal = AbortSignal.any([stream.signal, timeout, stop.signal]);
   let generationId: string | null = null;
+  let rejected: GatewayRejection["code"] | null = null;
   try {
     const { reason, usage } = await streamGateway({
       gateway,
       request,
+      sessionId: gatewaySession(attempt),
       signal,
       async identify(id) {
         if (!(await captureGeneration(db, attempt, id)))
@@ -52,7 +55,7 @@ export async function dispatch({ db, gateway, attempt, request, stream }: Dispat
     else stream.emit({ type: "error", code: "uncertain" });
   } catch (error) {
     stop.abort();
-    const rejected = error instanceof GatewayRejection ? error.code : null;
+    rejected = error instanceof GatewayRejection ? error.code : null;
     const status = stream.signal.aborted ? "cancelled" : rejected ? "failed" : "uncertain";
     const saved = await finishGeneration(db, attempt, {
       status,
@@ -72,6 +75,11 @@ export async function dispatch({ db, gateway, attempt, request, stream }: Dispat
     }).catch(() => false);
     const code = status === "cancelled" ? status : (rejected ?? status);
     stream.emit({ type: "error", code: saved ? code : "uncertain" });
+  } finally {
+    if (!generationId && !rejected)
+      process.stderr.write(
+        `Missing Gateway receipt for operation ${attempt.id}. Run bun run --cwd apps/api receipts:recover ${attempt.id}\n`,
+      );
   }
 }
 

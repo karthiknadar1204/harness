@@ -7,6 +7,7 @@
     "lint": "biome check .",
     "check-types": "tsc --noEmit",
     "dev": "bun --watch src/server.ts",
+    "receipts:recover": "bun run src/commands/recover-receipt.ts",
     "start": "bun run src/server.ts",
     "test": "bun test ./test",
     "test:integration": "bun test ./integration --timeout 20000",

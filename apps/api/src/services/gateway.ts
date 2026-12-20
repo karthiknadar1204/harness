@@ -1,6 +1,7 @@
 import { createGateway, GatewayError } from "@ai-sdk/gateway";
 import type { GenerationRequest, Usage } from "@repo/contracts/generations";
 import { inspectionFormats, usageSchema } from "@repo/contracts/generations";
+import { fingerprint } from "@repo/contracts/operations";
 import { type LanguageModelUsage, Output, streamText, wrapLanguageModel } from "ai";
 import { z } from "zod";
 import { headerGenerationId, openGatewayStream } from "./gateway-rate-limit.ts";
@@ -12,7 +13,7 @@ const metadataSchema = z.object({
   generationId: z.string().optional(),
   cost: z.unknown().optional(),
 });
-const idSchema = z.string().regex(/^gen[_-][a-zA-Z0-9_-]{1,250}$/);
+export const gatewayId = z.string().regex(/^gen[_-][a-zA-Z0-9_-]{1,250}$/);
 const decimalFormat = new Intl.NumberFormat("en-US", {
   useGrouping: false,
   maximumFractionDigits: 18,
@@ -56,7 +57,12 @@ export class GatewayRejection extends Error {
   }
 }
 
+export function gatewaySession({ id, attempt }: { id: string; attempt: number }) {
+  return fingerprint({ id, attempt });
+}
+
 type GatewayCall = {
+  sessionId: string;
   gateway: ManagedGateway;
   request: GenerationRequest;
   signal: AbortSignal;
@@ -64,12 +70,19 @@ type GatewayCall = {
   text: (value: string) => void;
 };
 
-export async function streamGateway({ gateway, request, signal, identify, text }: GatewayCall) {
+export async function streamGateway({
+  gateway,
+  request,
+  sessionId,
+  signal,
+  identify,
+  text,
+}: GatewayCall) {
   let id: string | null = null;
   let cost: unknown;
   let rejection: GatewayRejection | undefined;
   async function remember(candidate: unknown) {
-    const generation = idSchema.safeParse(candidate);
+    const generation = gatewayId.safeParse(candidate);
     if (!generation.success || id === generation.data) return;
     if (id) throw new Error("Gateway generation changed.");
     await identify(generation.data);
@@ -142,7 +155,7 @@ export async function streamGateway({ gateway, request, signal, identify, text }
     streamRetries: 0,
     maxOutputTokens: request.maxOutputTokens,
     providerOptions: {
-      gateway: { order: [managedProvider], only: [managedProvider] },
+      gateway: { order: [managedProvider], only: [managedProvider], sessionId },
       openai: { reasoningEffort: "minimal", store: false },
     },
     abortSignal: signal,
