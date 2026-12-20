@@ -58,7 +58,7 @@ deviceTest(
     await confirm(page, terminal, "Approve");
     for (const text of [
       "Review the subtotal\npersonal note\nAPI_KEY=hidden-value\nsee /home/test/src",
-      "not selected",
+      "not selected ".repeat(400),
       "Calculate the discount",
     ]) {
       expect(events(await terminal.execProject("account", crypto.randomUUID(), text)).outcome).toBe(
@@ -74,6 +74,11 @@ deviceTest(
       { expect: "3 · user" },
       { send: "/share-history show 1\r" },
       { expect: "personal note" },
+      { send: "/share-history 2\r" },
+      { expect: "↓ Next page" },
+      { review: "share-history" },
+      { send: "n" },
+      { expect: "Sharing cancelled." },
       { send: `${selection}\r` },
       { expect: "Approve once · share-history" },
       { send: "n" },

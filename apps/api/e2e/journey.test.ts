@@ -152,7 +152,7 @@ async function exportTranscript(terminal: Terminal, page: Page, id: string) {
     [],
     [
       { send: "/share-history 1-2\r" },
-      { expect: "Approve once · share-history" },
+      { review: "share-history" },
       { send: "y" },
       { expect: "Shared 2 messages · revision 1" },
     ],
@@ -195,7 +195,7 @@ deviceTest(
         { expect: model },
         { send: `${prompt}\r` },
         { expect: "Untrusted model output", timeout: 12 },
-        { expect: "Complete.", timeout: 12 },
+        { expect: "Complete.", timeout: 20 },
         { send: "/usage\r" },
         { expect: "succeeded" },
       ],

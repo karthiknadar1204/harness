@@ -60,7 +60,7 @@ export async function createTerminal(origin: string) {
     return collect(run(args, service, input));
   }
 
-  type Step = { send: string } | { expect: string; timeout?: number };
+  type Step = { send: string } | { expect: string; timeout?: number } | { review: "share-history" };
 
   function shell(args: string[], steps: Step[]) {
     const driver = resolve(import.meta.dir, "../../cli/test/terminal/pty-driver.py");

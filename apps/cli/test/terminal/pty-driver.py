@@ -31,19 +31,36 @@ def drive(actions):
             return bool(chunk)
         return False
 
-    def wait_for(text, start, timeout):
+    def wait_for(pattern, start, timeout):
         deadline = time.monotonic() + timeout
-        while text.encode() not in re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output[start:]):
+        while True:
+            rendered = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output[start:])
+            match = re.search(pattern, rendered)
+            if match:
+                return match
             if not receive(0.05) and child.poll() is not None and not receive(0):
-                raise RuntimeError(f"CLI stopped before displaying {text!r}")
+                raise RuntimeError(f"CLI stopped before displaying {pattern!r}")
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"CLI failed to display {text!r}")
+                raise TimeoutError(f"CLI failed to display {pattern!r}")
+
+    def review(tool, start):
+        first = wait_for(rb"Page 1 of (\d+)(?=\D)", start, 5)
+        pages = int(first.group(1))
+        for page in range(2, pages + 1):
+            start = len(output)
+            os.write(master, b"\x1b[B")
+            wait_for(f"Page {page} of {pages}".encode(), start, 3)
+        wait_for(re.escape(f"y Approve once · {tool}  n/Esc Deny".encode()), start, 3)
+        return start
 
     try:
         start = 0
         for action in actions:
             if "expect" in action:
-                wait_for(action["expect"], start, action.get("timeout", 3))
+                wait_for(re.escape(action["expect"].encode()), start, action.get("timeout", 3))
+                continue
+            if "review" in action:
+                start = review(action["review"], start)
                 continue
             start = len(output)
             if "send" in action:
