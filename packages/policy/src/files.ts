@@ -68,7 +68,7 @@ function missing(error: unknown) {
 function requirePublicPath(
   root: string,
   path: string,
-  protectedRoots: readonly string[],
+  storage: readonly string[],
   directory: boolean,
 ) {
   const parts = directory && path === "." ? [] : path.split("/");
@@ -85,8 +85,7 @@ function requirePublicPath(
   if (location.split("/").some((part) => privateNames.has(part) || privateFiles.test(part))) {
     throw new Error("Protected file.");
   }
-  for (const directory of protectedRoots) {
-    const parent = folded(storagePath(directory));
+  for (const parent of storage) {
     if (location === parent || location.startsWith(`${parent}/`) || parent === "/")
       throw new Error("Protected storage.");
   }
@@ -102,7 +101,13 @@ function optionalPolicyFile(root: string, path: string) {
   }
 }
 
-function gitDirectory(root: string, path: string, base: string, pointer: string) {
+function gitDirectory(
+  root: string,
+  path: string,
+  base: string,
+  pointer: string,
+  storage: string[],
+) {
   const folder = relative(root, resolve(base, pointer));
   if (folder === ".." || folder.startsWith("../")) return null;
   const tail = pointer.replace(/^(?:\.\.\/)+/, "");
@@ -112,10 +117,11 @@ function gitDirectory(root: string, path: string, base: string, pointer: string)
   if (target === metadata || target.startsWith(`${metadata}/`))
     throw new Error("Protected Git metadata.");
   readWorkspaceFile(root, join(folder, "HEAD"), 4096);
+  storage.push(folded(join(root, folder)));
   return folder;
 }
 
-function gitExcludes(root: string, path: string, versions: string[]) {
+function gitExcludes(root: string, path: string, versions: string[], storage: string[]) {
   const marker = lstatSync(join(root, ".git"), { throwIfNoEntry: false });
   if (!marker) return null;
   let directory: string | null = ".git";
@@ -123,7 +129,7 @@ function gitExcludes(root: string, path: string, versions: string[]) {
     const file = readWorkspaceFile(root, ".git", 65536);
     const pointer = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(file.text)?.[1];
     if (!pointer) throw new Error("Invalid Git pointer.");
-    directory = gitDirectory(root, path, root, pointer);
+    directory = gitDirectory(root, path, root, pointer, storage);
     versions.push(file.version);
     if (!directory) return null;
   }
@@ -131,7 +137,7 @@ function gitExcludes(root: string, path: string, versions: string[]) {
   if (common) {
     const pointer = /^([^\r\n]+)\r?\n?$/.exec(common.text)?.[1];
     if (!pointer) throw new Error("Invalid Git common directory.");
-    directory = gitDirectory(root, path, join(root, directory), pointer);
+    directory = gitDirectory(root, path, join(root, directory), pointer, storage);
     versions.push(common.version);
     if (!directory) return null;
   }
@@ -176,15 +182,17 @@ function requireIncluded(rules: Rules[], parts: string[], depth: number, directo
   }
 }
 
-function checkPath(
+function readPolicy(
   root: string,
   path: string,
   protectedRoots: readonly string[],
   directory: boolean,
 ) {
-  const parts = requirePublicPath(root, path, protectedRoots, directory);
+  const storage = protectedRoots.map((entry) => folded(storagePath(entry)));
+  const parts = requirePublicPath(root, path, storage, directory);
   const versions: string[] = [];
-  const exclude = gitExcludes(root, path, versions);
+  const groups: Rules[][] = [];
+  const exclude = gitExcludes(root, path, versions, storage);
   for (const name of [".gitignore", ".ignore"]) {
     const rules: Rules[] = [];
     if (name === ".gitignore" && exclude) {
@@ -198,13 +206,30 @@ function checkPath(
       if (depth < parts.length) requireIncluded(rules, parts, depth, depth + 1 < levels);
     }
     versions.push(...rules.map((rule) => rule.version));
+    groups.push(rules);
   }
-  return fingerprint(versions);
+  return { version: fingerprint(versions), storage, groups };
 }
 
 export function checkFile(root: string, path: string, protectedRoots: readonly string[]) {
-  return checkPath(root, path, protectedRoots, false);
+  return readPolicy(root, path, protectedRoots, false).version;
 }
 export function checkDirectory(root: string, path: string, protectedRoots: readonly string[]) {
-  return checkPath(root, path, protectedRoots, true);
+  return readPolicy(root, path, protectedRoots, true).version;
+}
+
+export function directoryPolicy(root: string, path: string, protectedRoots: readonly string[]) {
+  const { version, storage, groups } = readPolicy(root, path, protectedRoots, true);
+  const stat = lstatSync(join(root, path), { bigint: true });
+  if (!stat.isDirectory()) throw new Error("Workspace directory changed.");
+  const revision = [stat.dev, stat.ino, stat.birthtimeNs, stat.ctimeNs].join(":");
+  return {
+    path,
+    version: fingerprint([version, storage, revision]),
+    checkFile(child: string) {
+      if (dirname(child) !== path) throw new Error("File is outside the checked directory.");
+      const parts = requirePublicPath(root, child, storage, false);
+      for (const rules of groups) requireIncluded(rules, parts, parts.length - 1, false);
+    },
+  };
 }

@@ -1,15 +1,20 @@
-import { checkDirectory, checkFile } from "@repo/policy";
+import { checkFile, directoryPolicy } from "@repo/policy";
 import { listWorkspaceDirectory } from "@repo/workspace";
-import { fits, result, visiblePath } from "./evidence.ts";
+import { fits, requireProjectDirectory, result, visiblePath } from "./evidence.ts";
 import type { ToolWorkspace } from "./workspace.ts";
 
+export function projectDirectory(workspace: ToolWorkspace, path: string) {
+  const policy = directoryPolicy(workspace.root, path, workspace.protectedRoots);
+  requireProjectDirectory(workspace.root, path);
+  return policy;
+}
+
 export function directory(workspace: ToolWorkspace, path: string, limit: number) {
-  const { root, protectedRoots } = workspace;
-  const before = checkDirectory(root, path, protectedRoots);
+  const { version } = projectDirectory(workspace, path);
   const listing = listWorkspaceDirectory(workspace.root, path, limit);
-  if (before !== checkDirectory(root, path, protectedRoots))
+  if (version !== projectDirectory(workspace, path).version)
     throw new Error("Directory rules changed.");
-  return listing;
+  return { ...listing, version };
 }
 
 export function included(
@@ -20,8 +25,11 @@ export function included(
   const child = path === "." ? entry.name : `${path}/${entry.name}`;
   if (!visiblePath(child)) return null;
   try {
-    const check = entry.directory ? checkDirectory : checkFile;
-    check(workspace.root, child, workspace.protectedRoots);
+    if (entry.directory) projectDirectory(workspace, child);
+    else {
+      checkFile(workspace.root, child, workspace.protectedRoots);
+      requireProjectDirectory(workspace.root, path);
+    }
     return child;
   } catch {
     return null;
@@ -32,14 +40,20 @@ export async function list(workspace: ToolWorkspace, path: string, signal: Abort
   const listing = directory(workspace, path, 512);
   const hint = "Narrow the directory or search for an exact term.";
   let text = "";
+  let truncated = listing.truncated;
   for (const [index, entry] of listing.entries.entries()) {
     if (index % 16 === 15) await Bun.sleep(0);
     signal.throwIfAborted();
     const child = included(workspace, path, entry);
     if (!child) continue;
     const candidate = `${text}${text ? "\n" : ""}${child}${entry.directory ? "/" : ""}`;
-    if (!fits(candidate, [])) return result(text, [], hint);
+    if (!fits(candidate, [])) {
+      truncated = true;
+      break;
+    }
     text = candidate;
   }
-  return result(text || "No visible entries.", [], listing.truncated ? hint : null);
+  if (listing.version !== projectDirectory(workspace, path).version)
+    throw new Error("Directory rules changed.");
+  return result(text || "No visible entries.", [], truncated ? hint : null);
 }

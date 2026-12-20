@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkFile } from "../src/files.ts";
+import { checkFile, directoryPolicy } from "../src/files.ts";
 import { filterSecrets } from "../src/secrets.ts";
 
 test("credential assignments, headers, URLs and tokens are removed without losing other lines", () => {
@@ -176,6 +176,42 @@ test("unreadable or unsafe ignore files block the action", () => {
   expect(() => checkFile(tree.root, "test", [])).toThrow();
 });
 
+test("directory rules preserve file restrictions, nested overrides and direct child boundaries", () => {
+  using tree = worktree();
+  const { root } = tree;
+  mkdirSync(join(root, "src"));
+  mkdirSync(join(root, ".git/info"), { recursive: true });
+  writeFileSync(join(root, ".git/info/exclude"), "*.local\n");
+  writeFileSync(join(root, ".gitignore"), "*.txt\n!PUBLIC.txt\n!allowed.local\n");
+  writeFileSync(join(root, "src/.gitignore"), "!debug.txt\n");
+  writeFileSync(join(root, ".ignore"), "*.tmp\n");
+  writeFileSync(join(root, "src/.ignore"), "!keep.tmp\nprivate.ts\n");
+  writeFileSync(join(root, "src/state.ts"), "hidden");
+  symlinkSync(join(root, "src/state.ts"), join(root, "storage"));
+  const protectedRoots = [join(root, "storage")];
+  const policy = directoryPolicy(root, "src", protectedRoots);
+  for (const name of ["PUBLIC.txt", "debug.txt", "allowed.local", "keep.tmp", "ok.ts"]) {
+    const path = `src/${name}`;
+    expect(() => checkFile(root, path, protectedRoots)).not.toThrow();
+    expect(() => policy.checkFile(path)).not.toThrow();
+  }
+  for (const name of [
+    "public.txt",
+    "omit.local",
+    "drop.tmp",
+    "private.ts",
+    "state.ts",
+    "key.pem",
+  ]) {
+    const path = `src/${name}`;
+    expect(() => checkFile(root, path, protectedRoots)).toThrow();
+    expect(() => policy.checkFile(path)).toThrow();
+  }
+  for (const path of ["outside.ts", "src/sub/ok.ts", "src/../other.ts", "src//file"]) {
+    expect(() => policy.checkFile(path)).toThrow();
+  }
+});
+
 test("ignore negation requires both case-sensitive and case-insensitive matches", () => {
   using tree = worktree();
   const { root } = tree;
@@ -212,6 +248,10 @@ test("linked repositories protect both worktree and common metadata directories"
   writeFileSync(join(root, "work/commondir"), "../shared\n");
   writeFileSync(join(root, "shared/HEAD"), "ref: refs/heads/main\n");
   writeFileSync(join(root, "shared/info/exclude"), "hidden.txt\n");
+  const policy = directoryPolicy(root, ".", []);
+  for (const path of ["WORK", "shared", "hidden.txt"])
+    expect(() => policy.checkFile(path)).toThrow();
+  expect(() => policy.checkFile("visible.txt")).not.toThrow();
   expect(() => checkFile(root, "work/HEAD", [])).toThrow();
   expect(() => checkFile(root, "shared/config", [])).toThrow();
   expect(() => checkFile(root, "hidden.txt", [])).toThrow("ignored");

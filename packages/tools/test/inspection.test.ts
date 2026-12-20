@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -111,6 +112,61 @@ test("inspection requests reject extra fields, writes, unsafe paths and invalid 
     { tool: "read", path: "src/a.ts", start: 1 },
   ])
     expect(inspectionSchema.safeParse(input).success).toBe(false);
+});
+
+test("a scan rejects changed visibility rules before publishing priority or discovered files", async () => {
+  for (const [rule, pattern] of [
+    [".git/info/exclude", "priority.ts"],
+    [".gitignore", "priority.ts"],
+    ["src/.ignore", "0.ts"],
+    ["src/.git/HEAD", "ref: refs/heads/main"],
+  ] as const) {
+    using t = fixture();
+    t.write("early/priority.ts", "export const priority = true;");
+    t.write(".git/info/exclude", "");
+    t.write(".gitignore", "");
+    t.write("src/.ignore", "");
+    for (let i = 0; i < 40; i++) t.write(`src/${i}.ts`, "export const file = true;");
+    const pending = collectSources(t.workspace, ["early/priority.ts"], AbortSignal.timeout(5000));
+    t.write(rule, pattern);
+    await expect(pending).rejects.toThrow();
+    const { files } = await collectSources(
+      t.workspace,
+      ["early/priority.ts"],
+      AbortSignal.timeout(5000),
+    );
+    const paths = files.map((file) => file.path);
+    if (rule === "src/.git/HEAD") expect(paths).toEqual(["early/priority.ts"]);
+    else expect(paths).not.toContain(pattern === "0.ts" ? "src/0.ts" : "early/priority.ts");
+  }
+});
+
+test("a scan detects replaced directories, protected storage moves and cancellation", async () => {
+  using t = fixture();
+  for (let i = 0; i < 40; i++) t.write(`src/${i}.ts`, "export const file = true;");
+  t.write("other/app.ts", "export const app = true;");
+  const storage = join(t.home, "storage");
+  symlinkSync(join(t.root, "other"), storage);
+  t.workspace.protectedRoots.push(storage);
+  const collect = (signal: AbortSignal) => collectSources(t.workspace, ["src/1.ts"], signal);
+  const first = collect(AbortSignal.timeout(5000));
+  renameSync(join(t.root, "src"), join(t.home, "old"));
+  t.write("src/1.ts", "export const file = false;");
+  await expect(first).rejects.toThrow();
+  rmSync(join(t.root, "src"), { recursive: true });
+  renameSync(join(t.home, "old"), join(t.root, "src"));
+  const second = collect(AbortSignal.timeout(5000));
+  rmSync(storage);
+  symlinkSync(join(t.root, "src"), storage);
+  await expect(second).rejects.toThrow();
+  expect((await collect(AbortSignal.timeout(5000))).files.map((file) => file.path)).toEqual([
+    "other/app.ts",
+  ]);
+  rmSync(storage);
+  const controller = new AbortController();
+  const third = collect(controller.signal);
+  controller.abort(new Error("Stopped"));
+  await expect(third).rejects.toThrow("Stopped");
 });
 
 test("literal search returns just matching lines, always relative to the project", async () => {
@@ -287,4 +343,27 @@ test("listing and search respect directory allowlists and accept listed director
   await expect(t.inspect({ tool: "list", path: "src//" })).rejects.toThrow("denied");
   t.write(".gitignore", "_\n");
   expect((await t.inspect({ tool: "list", path: "." })).text).toBe("hidden/\nsrc/");
+});
+
+test("list and search exclude nested Git repositories and their descendants", async () => {
+  using t = fixture();
+  t.git("init", "-b", "main");
+  t.write("src/child/lib/hidden.ts", "nestedContent();");
+  t.write("src/public.ts", "visible();");
+  t.git("-C", "src/child", "init", "-b", "main");
+  expect((await t.inspect({ tool: "list", path: "src" })).text).toBe("src/public.ts");
+  expect((await t.inspect({ tool: "search", path: "src", query: "nestedContent" })).files).toEqual(
+    [],
+  );
+  for (const path of ["src/child", "src/child/lib"]) {
+    await expect(t.inspect({ tool: "list", path })).rejects.toThrow("denied");
+    await expect(t.inspect({ tool: "search", path, query: "nestedContent" })).rejects.toThrow(
+      "denied",
+    );
+  }
+  for (let i = 0; i < 20; i++) t.write(`src/${i}.ts`, "");
+  const pending = t.inspect({ tool: "list", path: "src" });
+  t.git("-C", "src", "init", "-b", "main");
+  await expect(pending).rejects.toThrow("denied");
+  expect((await t.inspect({ tool: "list", path: "." })).text).toBe("No visible entries.");
 });
