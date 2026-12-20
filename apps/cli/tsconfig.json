@@ -1,4 +1,4 @@
 {
   "extends": "@repo/typescript-config/bun.json",
-  "include": ["src", "test", "scripts", "../../evals/learning"]
+  "include": ["src", "test", "scripts", "../../evals/learning", "../../scripts/release"]
 }

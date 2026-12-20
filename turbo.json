@@ -29,6 +29,10 @@
         "^check-types"
       ]
     },
+    "@repo/cli#check-types": {
+      "dependsOn": ["^check-types"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/release/**"]
+    },
     "@repo/context#check-types": {
       "dependsOn": [
         "^check-types"

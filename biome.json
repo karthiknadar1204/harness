@@ -3,6 +3,7 @@
   "files": {
     "includes": [
       "apps/cli/**",
+      "scripts/release/**",
       "apps/api/**",
       "packages/account-db/**",
       "packages/auth/**",
