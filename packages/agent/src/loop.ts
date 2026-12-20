@@ -13,6 +13,7 @@ import {
   inspectionOverhead,
   type Usage,
 } from "@repo/contracts/generations";
+import type { MemoryUse } from "@repo/contracts/learning";
 import type { ModelId, ModelSelection } from "@repo/contracts/models";
 import { fingerprint, type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import {
@@ -80,6 +81,18 @@ function contextPrompt({ db, state, prompt }: Options): Pick<ContextInput, "prom
   }
 }
 
+function canReplay(input: Options, uses: MemoryUse[]) {
+  if (!uses.length) return true;
+  const { db, workspace, prompt, scope } = input;
+  const regression = regressionRequest.test(prompt.trim());
+  const target = regression ? regressionTarget(db, workspace, prompt) : null;
+  if (regression && !target) return false;
+  const current = target ? [target] : recall(db, workspace, scope, prompt);
+  return uses.every((use) =>
+    current.some((item) => item.id === use.id && item.revision === use.revision),
+  );
+}
+
 export async function* runContext(input: Options): AsyncGenerator<GenerationEvent> {
   const { db, state, provider, destination, selection, prompt, key, modelId, workspace } = input;
   const question = contextPrompt(input);
@@ -107,7 +120,8 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
     if (!saved) yield { type: "error", callId: key, seq: 1, code: "uncertain" };
     else if (
       (!saved.projectVersion || saved.projectVersion === projectVersion(workspace)) &&
-      saved.files.every((file) => verifyEvidence(workspace, file))
+      saved.files.every((file) => verifyEvidence(workspace, file)) &&
+      canReplay(input, claim.memory)
     )
       yield* saved.events;
     else yield { type: "error", callId: key, seq: 1, code: "stale" };
@@ -288,7 +302,7 @@ async function inspectTurn(
       );
       let raw = "";
       for await (const event of stream) {
-        if (event.type === "text" || event.type === "finish") received = true;
+        if (event.type !== "error") received = true;
         if (event.type === "error") return stop(key, event.code, event.code);
         if (event.type === "text") {
           budget.bytes += Buffer.byteLength(event.text);

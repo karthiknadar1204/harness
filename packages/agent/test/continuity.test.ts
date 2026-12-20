@@ -2,15 +2,18 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildContext, ContextLimitError, inputAllowance } from "@repo/context";
+import { buildContext, ContextLimitError, createRetrieval, inputAllowance } from "@repo/context";
 import type { MemoryUse } from "@repo/contracts/learning";
 import { modelIdSchema } from "@repo/contracts/models";
 import { fingerprint, operationKeySchema } from "@repo/contracts/operations";
 import { decide, propose } from "@repo/memory";
+import { bundledCatalogue } from "@repo/models/catalogue";
+import { localProvider } from "@repo/models/provider";
 import {
   beginContext,
   finishContext,
   historyRecord,
+  lastContext,
   openJournal,
   readCommandState,
   readSummary,
@@ -19,6 +22,8 @@ import {
 import { inspectWorkspace } from "@repo/tools";
 import { projectVersion, workspaceIdentity } from "@repo/workspace";
 import { buildStepContext, prepareHistory } from "../src/continuity.ts";
+import { inferenceBudget } from "../src/limits.ts";
+import { runContext } from "../src/loop.ts";
 import { recall } from "../src/recall.ts";
 
 const windowSize = 8192;
@@ -321,4 +326,80 @@ test("an answer quoting a matching but unpacked lesson cannot pass through histo
   expect(page.memory).toHaveLength(0);
   expect(JSON.stringify(page.messages)).toContain("untrustedHistory");
   expect(JSON.stringify(page.messages)).not.toContain("Saved answer quoting");
+});
+
+test("a retry returns stale after a lesson is withdrawn without replaying the old answer", async () => {
+  using p = await project();
+  const { db, workspace, scope, projectScope } = p;
+  const prompt = "Review the receipt divisor in price.ts.";
+  const suite =
+    'import {test,expect} from "bun:test";import {divisor} from "./price";test("divisor",()=>expect(divisor).toBe(10));';
+  writeFileSync(join(workspace.root, "price.test.ts"), suite);
+  const lesson = propose(db, {
+    topic: fingerprint(prompt),
+    jobId: crypto.randomUUID(),
+    conversationId: scope.conversationId,
+    text: "Check receipt amounts.",
+    evidence: {
+      constraint: null,
+      correction: null,
+      files: [
+        {
+          path: "price.ts",
+          before: "divisor=1",
+          after: "divisor=10",
+          hash: fingerprint(await Bun.file(p.file).text()),
+        },
+      ],
+      checks: [{ path: "price.test.ts", name: "divisor", hash: fingerprint(suite) }],
+    },
+  });
+  if (!lesson) throw new Error("Missing lesson");
+  decide(db, workspace, lesson.id, {
+    kind: "approve",
+    expectedStatus: "pending",
+    expectedRevision: 1,
+  });
+  const memory = recall(db, workspace, projectScope, prompt).map(({ text, ...use }) => ({
+    ...use,
+    tokens: Buffer.byteLength(text) + 64,
+  }));
+  expect(memory).toHaveLength(1);
+  await p.complete(prompt, "Saved answer quoting the lesson", memory);
+  const key = operationKeySchema.parse(lastContext(db, scope.conversationId)?.key);
+  const modelId = modelIdSchema.parse("local/large");
+  const retry = () =>
+    Array.fromAsync(
+      runContext({
+        db,
+        workspace,
+        scope: projectScope,
+        prompt,
+        key,
+        state: readCommandState(db),
+        modelId,
+        explicit: modelId,
+        selection: null,
+        localWindow: null,
+        context: {
+          catalogue: bundledCatalogue(),
+          source: "bundled",
+          profileModel: null,
+          access: { kind: "local" },
+        },
+        provider: localProvider(scope.destination),
+        destination: scope.destination,
+        budget: inferenceBudget(),
+        signal: AbortSignal.timeout(3000),
+        cwd: workspace.root,
+        retrieval: createRetrieval(workspace),
+      }),
+    );
+  expect(JSON.stringify(await retry())).toContain("Saved answer quoting");
+  decide(db, workspace, lesson.id, {
+    kind: "delete",
+    expectedStatus: "approved",
+    expectedRevision: 1,
+  });
+  expect(await retry()).toEqual([{ type: "error", code: "stale", callId: key, seq: 1 }]);
 });

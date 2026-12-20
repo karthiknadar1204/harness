@@ -90,8 +90,16 @@ export function beginContext(
     requireScope(db, "project");
     markExpired(db);
     const prior = db
-      .query<Saved & { digest: string; created_at: number; conversation_id: string }, [string]>(
-        "SELECT result,result_digest,digest,created_at,conversation_id FROM context_runs WHERE request_key=?",
+      .query<
+        Saved & {
+          operation_id: string;
+          digest: string;
+          created_at: number;
+          conversation_id: string;
+        },
+        [string]
+      >(
+        "SELECT operation_id,result,result_digest,digest,created_at,conversation_id FROM context_runs WHERE request_key=?",
       )
       .get(key);
     if (prior) {
@@ -104,7 +112,7 @@ export function beginContext(
           activeCommandState(db)?.conversationId !== conversationId)
       )
         return { kind: "conflict" } as const;
-      return { kind: "replay", result } as const;
+      return { kind: "replay", result, memory: lessonUses(db, prior.operation_id) } as const;
     }
     if (requestErased(db, key)) return { kind: "expired" } as const;
     if (
@@ -187,11 +195,11 @@ type Scope = {
   destination: string;
   projectVersion?: string;
 };
+function lessonUses(db: Database, operationId: string) {
+  return stepsForTurn(db, operationId).flatMap((step) => step.memory ?? []);
+}
+
 export function contextHistory(db: Database, scope: Scope) {
-  const uses = db.query<{ id: string; revision: number }, [string]>(`
-    SELECT DISTINCT json_extract(m.value,'$.id') AS id,json_extract(m.value,'$.revision') AS revision
-    FROM context_steps s,json_each(s.data,'$.memory') m WHERE s.operation_id=?
-  `);
   const rows = db
     .query<
       Saved & { operation_id: string; prompt: string; approved_at: number | null },
@@ -225,7 +233,7 @@ export function contextHistory(db: Database, scope: Scope) {
         .join("");
       return {
         id: `turn-${row.operation_id}`,
-        memory: uses.all(row.operation_id),
+        memory: lessonUses(db, row.operation_id),
         user: row.prompt,
         projectVersion: answer?.projectVersion,
         assistant: text ?? "",
@@ -259,6 +267,19 @@ export function readProposal(db: Database, conversationId: string, requestKey: s
   };
 }
 
+function stepsForTurn(db: Database, operationId: string) {
+  return db
+    .query<{ data: string; digest: string }, [string]>(
+      "SELECT data,digest FROM context_steps WHERE operation_id=? ORDER BY position",
+    )
+    .all(operationId)
+    .map((saved) => {
+      const parsed = stepSchema.parse(JSON.parse(saved.data));
+      if (fingerprint(parsed) !== saved.digest) throw new Error("Context manifest changed.");
+      return parsed;
+    });
+}
+
 export function lastContext(db: Database, conversationId: string) {
   const row = db
     .query<
@@ -275,16 +296,6 @@ export function lastContext(db: Database, conversationId: string) {
  SELECT operation_id,request_key,mode,connection,destination,result,result_digest,approved_at FROM context_runs WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1`)
     .get(conversationId);
   if (!row) return null;
-  const steps = db
-    .query<{ data: string; digest: string }, [string]>(
-      "SELECT data,digest FROM context_steps WHERE operation_id=? ORDER BY position",
-    )
-    .all(row.operation_id)
-    .map((saved) => {
-      const parsed = stepSchema.parse(JSON.parse(saved.data));
-      if (fingerprint(parsed) !== saved.digest) throw new Error("Context manifest changed.");
-      return parsed;
-    });
   return {
     id: row.operation_id,
     key: row.request_key,
@@ -293,7 +304,7 @@ export function lastContext(db: Database, conversationId: string) {
     mode: row.mode,
     approved: row.approved_at !== null,
     result: parseResult(row),
-    steps,
+    steps: stepsForTurn(db, row.operation_id),
   };
 }
 export function approvePlan(db: Database, conversationId: string, id: string) {
