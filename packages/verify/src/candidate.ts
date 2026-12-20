@@ -106,6 +106,15 @@ export function sources(
     if (files.has(file.path)) throw new CopyError("Duplicate check path.");
     files.set(file.path, independentTest(workspace.root, file));
   }
+  function kind(path: string) {
+    if (files.has(path)) return "file";
+    rules(workspace, path);
+    const entry = lstatSync(join(workspace.root, path), { throwIfNoEntry: false });
+    if (!entry) return null;
+    if (entry.isDirectory()) return "directory";
+    if (entry.isFile()) return "file";
+    throw new CopyError("Unsupported verification path.");
+  }
   function read(path: string): Pair | null {
     const known = files.get(path);
     if (known) return known;
@@ -123,5 +132,5 @@ export function sources(
       throw error;
     }
   }
-  return { read, changed };
+  return { read, kind, changed };
 }

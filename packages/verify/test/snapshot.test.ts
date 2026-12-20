@@ -89,6 +89,93 @@ test("verification reconstructs the first preimage over real successive repairs 
   expect(() => prepareCopies(t.workspace, [undone], null, [])).toThrow("complete");
 }, 15000);
 
+test("Bun import precedence keeps shadowed edits outside the verification graph", async () => {
+  using t = await fixture();
+  t.write("src/value.tsx", "export const value = 9;");
+  const turn = t.edit("1", "2");
+  const actual = Bun.resolveSync("./value", join(t.root, "src"));
+  expect(actual).toBe(join(t.root, "src/value.tsx"));
+  const run = Bun.spawnSync([process.execPath, "test", `./${selected}`], {
+    cwd: t.root,
+    env: { NO_COLOR: "1" },
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr.toString()).toContain("(fail) result");
+  const result = prepareCopies(t.workspace, [turn], selected, []);
+  expect(result.tests).toEqual([selected]);
+  for (const files of [result.baseline, result.candidate]) {
+    expect(files.map((file) => join(t.root, file.path))).toContain(actual);
+    expect(files.map((file) => file.path)).not.toContain(path);
+  }
+  expect(result.skipped.join(" ")).toContain("outside");
+}, 15000);
+
+test("Bun import resolution matches directory indexes, JS aliases, and explicit files", async () => {
+  using t = await fixture();
+  const turn = t.edit("1", "2");
+  const imports = [
+    ["dir", "dir/index.ts", "dir/index.tsx"],
+    ["route/", "route.ts", "route/index.tsx"],
+    ["value.js", "value.tsx", "value.ts"],
+    ["alias.js", "alias.mts", "alias.tsx"],
+    ["view.jsx", "view.tsx"],
+    ["exact.js", "exact.ts", "exact.js"],
+    ["entry.mjs", "entry.mts"],
+    ["nested.js", "nested.ts", "nested.js.ts"],
+    ["data", "data.json"],
+  ] as const;
+  for (const [, ...files] of imports) {
+    for (const file of files) {
+      if (`src/${file}` !== path)
+        t.write(`src/${file}`, file.endsWith(".json") ? "{}" : "export {};");
+    }
+  }
+  for (const [specifier] of imports) {
+    const request = `../src/${specifier}`;
+    t.write(selected, `import "${request}";`);
+    const actual = Bun.resolveSync(request, join(t.root, "test"));
+    const result = prepareCopies(t.workspace, [turn], selected, []);
+    for (const files of [result.baseline, result.candidate])
+      expect(files.map((file) => join(t.root, file.path))).toEqual([
+        join(t.root, selected),
+        actual,
+      ]);
+  }
+}, 15000);
+
+test("Bun import probes for missing extensions leave room for 32 actual files", async () => {
+  using t = await fixture();
+  const turn = t.edit("1", "2");
+  const imports = Array.from({ length: 30 }, (_, index) => `part${index}.ts`);
+  for (const file of imports) t.write(`src/${file}`, "export {};");
+  t.write(selected, [...imports, "value"].map((file) => `import "../src/${file}";`).join("\n"));
+  const result = prepareCopies(t.workspace, [turn], selected, []);
+  expect(result.skipped).toEqual([]);
+  expect(result.candidate).toHaveLength(32);
+  expect(result.candidate).toContainEqual({ path, text: "export const value = 2;" });
+}, 15000);
+
+test("Bun imports with unsupported shadowing files never substitute a different source", async () => {
+  using t = await fixture();
+  const turn = t.edit("1", "2");
+  t.write("src/value", "export const value = 9;");
+  t.write("src/pkg/package.json", '{"main":"entry.ts"}');
+  t.write("src/pkg/entry.ts", "export const value = 9;");
+  t.write("src/pkg/index.ts", 'export {value} from "../value.ts";');
+  t.write("src/common.cts", 'export {value} from "./value.ts";');
+  const directory = join(t.root, "test");
+  expect(Bun.resolveSync("../src/value", directory)).toBe(join(t.root, "src/value"));
+  expect(Bun.resolveSync("../src/pkg", directory)).toBe(join(t.root, "src/pkg/entry.ts"));
+  expect(() => Bun.resolveSync("../src/common.cjs", directory)).toThrow();
+  for (const name of ["value", "pkg", "common.cjs"]) {
+    t.write(selected, `import "../src/${name}";`);
+    const result = prepareCopies(t.workspace, [turn], selected, []);
+    expect(result.tests).toEqual([]);
+    expect(result.baseline).toEqual([]);
+    expect(result.candidate).toEqual([]);
+  }
+}, 15000);
+
 test("workspace and index stamps change on unrelated edits, staging, and dependency revisions", async () => {
   using t = await fixture();
   t.write("notes.txt", "draft");

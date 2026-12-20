@@ -17,7 +17,8 @@ function copies(
   independent: readonly Source[],
 ) {
   if (independent.length > maxTests) throw new CopyError("Too many independent checks.");
-  const { read, changed } = sources(workspace, turns, independent);
+  const inputs = sources(workspace, turns, independent);
+  const { read, changed } = inputs;
   const external = requiredPackages(workspace, changed);
   const skipped = new Set<string>();
   const sourceChanges = changed.filter((path) => !testPattern.test(path));
@@ -46,7 +47,7 @@ function copies(
       break;
     }
     try {
-      const group = dependencies(path, read);
+      const group = dependencies(path, inputs);
       external.include(group.external);
       for (const file of group.files.values()) files.set(file.path, file);
       tests.push(path);
