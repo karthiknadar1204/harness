@@ -1,4 +1,5 @@
-import { dirname, resolve } from "node:path";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { $ } from "bun";
 
 export const targets = {
@@ -33,5 +34,14 @@ export async function compile(platform: Target, output: string) {
 }
 
 if (import.meta.main) {
-  await compile(target(host), resolve(import.meta.dir, "../dist/harness"));
+  const directory = resolve(import.meta.dir, "../dist");
+  await mkdir(directory, { recursive: true });
+  const stage = await mkdtemp(join(directory, ".build-"));
+  try {
+    const binary = join(stage, "harness");
+    await compile(target(host), binary);
+    await rename(binary, join(directory, "harness"));
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
 }

@@ -23,7 +23,7 @@ image=$(bun -e 'import {sandboxImage} from "./packages/workspace/src/sandbox.ts"
 docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
 stage=installation
 case "${1:-}" in
-  --candidate) bun scripts/release/checksums.ts dist/release linux-x64 ;;
+  --candidate) bun scripts/release/checksums.ts dist/release "$(bun -p 'process.platform + "-" + process.arch')" ;;
   "") bun run release:build ;;
   *) echo "Usage: bun run test:system [--candidate]" >&2; exit 1 ;;
 esac

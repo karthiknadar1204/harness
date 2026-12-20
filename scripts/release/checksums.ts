@@ -20,5 +20,7 @@ export async function checksums(directory: string, platforms: Target[]) {
 }
 
 if (import.meta.main) {
-  await checksums(process.argv[2] ?? output, Object.keys(targets).map(target));
+  const [directory, ...requested] = process.argv.slice(2);
+  const platforms = requested.length ? [...new Set(requested)] : Object.keys(targets);
+  await checksums(directory ?? output, platforms.map(target));
 }
