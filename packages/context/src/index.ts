@@ -1,3 +1,5 @@
-export type { ContextManifestEntry } from "./budget.ts";
+export { ContextLimitError, type ContextReport, contextBudget, inputAllowance } from "./budget.ts";
 export { buildContext, type ContextInput } from "./build.ts";
+export type { ContextDecision, ContextManifestEntry } from "./manifest.ts";
+export { requestLimits } from "./rebuild.ts";
 export { createRetrieval, formatMap, type ProjectRetrieval, type Retrieval } from "./retrieve.ts";

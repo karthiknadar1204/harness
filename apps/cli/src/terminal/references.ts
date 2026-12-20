@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { commandEvents, failedCommand } from "@repo/agent";
 import type { CommandState } from "@repo/contracts/events";
-import type { OperationKey } from "@repo/contracts/operations";
-import { approvePlan, lastContext } from "@repo/session";
+import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
+import { approvePlan, lastContext, listUsage } from "@repo/session";
 import { type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { projectVersion } from "@repo/workspace";
 
@@ -23,6 +23,9 @@ export function contextCommand(
   const [verb, arg, extra] = input.trim().split(/\s+/, 3);
   const plan = run.mode === "plan" && run.result?.reason === "complete";
   const approve = verb === "/approve-plan";
+  const position = !approve && arg !== undefined ? Number(arg) : null;
+  if (position !== null && (extra || !/^[1-9]\d*$/.test(arg ?? "") || position > run.steps.length))
+    return failedCommand(key, "Use /context or /context <step> for a recorded step.");
   if (
     approve &&
     (!plan ||
@@ -46,7 +49,7 @@ export function contextCommand(
     );
   const lines = [`${run.key} · ${run.mode} · ${run.result?.reason ?? "unfinished"}`];
   const candidates = new Set(run.steps.flatMap((step) => step.candidates ?? []));
-  if (candidates.size && current) {
+  if (position === null && candidates.size && current) {
     const verified = new Set(
       run.result?.files.map((file) => file.path).filter((path) => candidates.has(path)),
     );
@@ -58,7 +61,7 @@ export function contextCommand(
   }
   if (run.result && !current)
     lines.push("Source files changed. Ask again before relying on these ranges.");
-  if (plan && current) {
+  if (position === null && plan && current) {
     lines.push(run.approved ? approved : `To retain this plan, use /approve-plan ${run.key}`);
     const saved = run.result?.events.find((e) => e.type === "text");
     if (saved)
@@ -67,12 +70,32 @@ export function contextCommand(
         ...saved.text.split("\n").map((line) => `│ ${line}`),
       );
   }
-  for (const file of run.result?.files ?? [])
+  for (const file of position === null ? (run.result?.files ?? []) : [])
     lines.push(`${file.path}:${file.start}-${file.end} · ${file.version.slice(0, 12)}`);
+  const usage = new Map(
+    listUsage(db, state.conversationId).map((row) => [row.callId, row.usage] as const),
+  );
   for (const [index, step] of run.steps.entries()) {
+    if (position !== null && index + 1 !== position) continue;
     const total = step.manifest.reduce((n, item) => n + item.tokens, 0);
-    lines.push(`Step ${index + 1} · ${step.callId} · ≤ ${total} estimated input tokens`);
+    lines.push(`Step ${index + 1} · ${step.callId}`);
+    if (step.budget) {
+      const { window, output, margin, inputLimit, estimated, schema } = step.budget;
+      lines.push(
+        `  ${step.modelId} · window ${window} · reserved output ${output} · margin ${margin}`,
+        `  Estimated input ${estimated}/${inputLimit} tokens incl. schema ${schema} · UTF-8 bytes plus framing`,
+      );
+    } else lines.push(`  ${total} estimated input tokens`);
+    const reported = usage.get(operationKeySchema.parse(step.callId));
+    lines.push(
+      reported && (reported.inputTokens !== null || reported.outputTokens !== null)
+        ? `  Provider reported ${reported.inputTokens ?? "?"} input · ${reported.outputTokens ?? "?"} output${reported.cacheReadTokens !== null ? ` · ${reported.cacheReadTokens} cached` : ""}`
+        : "  Provider token counts unavailable",
+    );
+    lines.push("  Included");
     for (const item of step.manifest) lines.push(`  ${item.source} · ${item.tokens}`);
+    for (const { source, status, reason } of step.decisions ?? [])
+      lines.push(`  ${status} · ${source} · ${reason}`);
     for (const { action, result } of step.actions) {
       const next =
         typeof result === "object" && result !== null && "next" in result ? result.next : null;
@@ -87,7 +110,7 @@ export function contextCommand(
       type: "message",
       text:
         text.length > 8192
-          ? `${text.slice(0, 8150).toWellFormed()}\n… Manifest preview truncated.`
+          ? `${text.slice(0, 8100).toWellFormed()}\n… Manifest preview truncated. Use /context <step>.`
           : text,
     },
     { outcome: "success", exitCode: 0 },

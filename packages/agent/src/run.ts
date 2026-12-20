@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { contextBudget, requestLimits } from "@repo/context";
 import type { CommandState } from "@repo/contracts/events";
 import { type GenerationEvent, generationRequestSchema } from "@repo/contracts/generations";
 import type { ModelId, ModelSelection } from "@repo/contracts/models";
@@ -13,6 +14,7 @@ import {
   suspendGeneration,
 } from "@repo/session";
 import { type ModelContext, resolveModel } from "./catalogue.ts";
+import { limits } from "./limits.ts";
 
 export class ConversationChanged extends Error {}
 
@@ -22,6 +24,7 @@ export type RunOptions = {
   destination: string;
   context: ModelContext;
   explicit: ModelId | null;
+  localWindow: number | null;
   state: CommandState;
   key: OperationKey;
   prompt: string;
@@ -42,13 +45,28 @@ export async function* runGeneration(options: RunOptions): AsyncGenerator<Genera
     }
   }
   const modelId = selection?.model.id ?? explicit;
+  const capacity = requestLimits(selection, options.localWindow, {
+    window: limits.window,
+    outputTokens: 1024,
+  });
+  if (
+    !capacity ||
+    !contextBudget(capacity.contextWindow, capacity.outputTokens, 0).reserve({
+      role: "user",
+      source: "prompt",
+      content: prompt,
+    })
+  ) {
+    yield { type: "error", code: "context_limit", callId: key, seq: 1 };
+    return;
+  }
   const request = generationRequestSchema.safeParse({
     callId: key,
     modelId,
     mode: state.mode,
     purpose: state.mode === "plan" ? "plan" : "answer",
     messages: [{ role: "user", content: prompt }],
-    maxOutputTokens: Math.min(1024, selection?.budget?.reservedOutputTokens ?? 1024),
+    maxOutputTokens: capacity.outputTokens,
     tools: false,
   });
   if (!request.success) {

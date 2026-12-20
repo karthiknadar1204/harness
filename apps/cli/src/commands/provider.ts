@@ -3,7 +3,7 @@ import { directProvider, localProvider, type ModelProvider } from "@repo/models/
 import { readPrompt } from "./input.ts";
 
 export type ProviderChoice =
-  | { kind: "local"; modelId: ModelId; baseUrl: string }
+  | { kind: "local"; modelId: ModelId; baseUrl: string; contextWindow: number | null }
   | { kind: "managed" | "direct"; modelId: ModelId | null };
 
 export type ProviderAction = "set" | "clear";

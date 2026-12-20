@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { commandEventsSchema, commandStateSchema } from "@repo/contracts/events";
 import { modelIdSchema } from "@repo/contracts/models";
 import { operationKeySchema } from "@repo/contracts/operations";
-import { bundledCatalogue } from "@repo/models/catalogue";
+import { bundledCatalogue, normalizeCatalogue } from "@repo/models/catalogue";
 import { type CommandContext, runCommand } from "../src/controller.ts";
 
 const catalogue = bundledCatalogue();
@@ -22,6 +22,40 @@ const state = commandStateSchema.parse({
   modelId: null,
 });
 const requestId = operationKeySchema.parse("A");
+
+test("switching models recalculates the usable window and output reserve", () => {
+  const catalogue = normalizeCatalogue(
+    {
+      object: "list",
+      data: [
+        { id: "shop/wide", type: "language", context_window: 64000, max_tokens: 16000 },
+        { id: "shop/small", type: "language", context_window: 4096, max_tokens: 512 },
+      ],
+    },
+    100,
+  );
+  const wide = runCommand({
+    context: { ...context, catalogue },
+    state,
+    requestId,
+    input: "/model shop/wide",
+  });
+  expect(wide.events[1]).toMatchObject({
+    type: "message",
+    text: expect.stringContaining("20582 input"),
+  });
+  const small = runCommand({
+    context: { ...context, catalogue },
+    state: wide.state,
+    requestId,
+    input: "/model shop/small",
+  });
+  expect(small.events[1]).toMatchObject({
+    type: "message",
+    text: expect.stringContaining("3174 input including tools · 512 reserved output"),
+  });
+  expect(small.state.conversationId).toBe(wide.state.conversationId);
+});
 function run(input: string) {
   const step = runCommand({ context, state, input, requestId });
   commandEventsSchema.parse(step.events);

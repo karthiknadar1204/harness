@@ -55,6 +55,7 @@ Model calls for the terminal and exec (disabled by default)
   --model <id>           Pin the model. With no provider this enables managed calls
   --provider direct      Use --model openai/<id> and a personal OpenAI key
   --provider local       Use --model local/<id> with --base-url http://127.0.0.1:<port>/v1
+  --context-window <n>   Set the local model's total token window, including output
   provider set direct    Read a personal OpenAI key from stdin into the profile keychain
   provider clear direct  Remove the saved key. HARNESS_OPENAI_KEY overrides the keychain
 

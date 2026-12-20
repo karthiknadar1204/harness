@@ -2,10 +2,14 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { generationRequestSchema, maxInputBytes } from "@repo/contracts/generations";
+import {
+  generationRequestSchema,
+  inspectionOverhead,
+  maxInputBytes,
+} from "@repo/contracts/generations";
 import { type Inspection, inspectWorkspace } from "@repo/tools";
 import { workspaceIdentity } from "@repo/workspace";
-import { buildContext, type ContextInput } from "../src/index.ts";
+import { buildContext, type ContextInput, ContextLimitError } from "../src/index.ts";
 
 function fixture() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "harness-context-")));
@@ -293,4 +297,157 @@ test("approved plans and project guidance take precedence over older observation
   expect(text).toContain("Review boundaries.");
   expect(text).toContain("const next = 1;");
   expect(text).not.toContain("src/old.ts");
+});
+
+test("a format change recounts framing, schema and UTF-8 content against the whole model window", async () => {
+  using data = fixture();
+  const { input } = data;
+  input.prompt = "Explain the cost of three 🍎.";
+  input.mode = "code";
+  const managed = await buildContext({ ...input, format: "code-or-inspect" });
+  const overhead = inspectionOverhead("code-or-inspect");
+  const count = managed.messages.reduce(
+    (sum, message) => sum + Buffer.byteLength(message.content) + 32,
+    256 + overhead,
+  );
+  expect(managed.budget).toEqual({
+    window: 32000,
+    output: 1024,
+    margin: 3200,
+    inputLimit: 27776,
+    estimated: count,
+    schema: overhead,
+  });
+  expect(managed.manifest.at(-1)).toEqual({ source: "response schema", tokens: overhead });
+  expect(managed.manifest.reduce((n, item) => n + item.tokens, 0)).toBe(count);
+  const local = await buildContext({ ...input, contextWindow: 4096, outputTokens: 512 });
+  expect(local.budget).toMatchObject({
+    window: 4096,
+    output: 512,
+    margin: 410,
+    inputLimit: 3174,
+    schema: 0,
+  });
+  expect(local.manifest.some((item) => item.source === "response schema")).toBe(false);
+  expect(local.messages[0]?.content).not.toContain("response schema");
+  expect(local.budget.estimated).toBeLessThanOrEqual(3174);
+  await expect(
+    buildContext({
+      ...input,
+      contextWindow: 4096,
+      outputTokens: 512,
+      format: "code-or-inspect",
+      schemaTokens: overhead,
+    }),
+  ).rejects.toBeInstanceOf(ContextLimitError);
+  await expect(buildContext({ ...input, schemaTokens: -1 })).rejects.toThrow("limits");
+});
+
+test("rebuilding retains exact constraints, recent exchanges and current guidance before the changing task", async () => {
+  using data = fixture();
+  const { input, write } = data;
+  write("AGENTS.md", "Keep prices in cents.");
+  input.continuity = JSON.stringify({
+    constraints: ["Never change the tax rules."],
+    failures: ["receipt.test.ts failed"],
+  });
+  input.history = [
+    { user: "Select a font.", assistant: "Use mono." },
+    { id: "turn-a", user: "Keep the existing public API!", assistant: "Agreed.", keep: true },
+    { id: "turn-b", user: "Select a color.", assistant: "Blue.", keep: true },
+  ];
+  const first = await buildContext(input);
+  const second = await buildContext({ ...input, prompt: "Check the final total." });
+  expect(second.messages.slice(0, -1)).toEqual(first.messages.slice(0, -1));
+  expect(second.messages.at(-1)?.content).toBe("Check the final total.");
+  const body = JSON.stringify(first.messages);
+  expect(body).toContain("Never change the tax rules.");
+  expect(body).toContain("receipt.test.ts failed");
+  expect(body).toContain("Keep the existing public API!");
+  expect(body).toContain("Blue.");
+  expect(body).not.toContain("Use mono.");
+  expect(first.decisions).toContainEqual({
+    source: "history 1",
+    status: "omitted",
+    reason: "unrelated exchange",
+  });
+  expect(
+    first.manifest
+      .filter((entry) => entry.source.startsWith("history "))
+      .map((entry) => entry.source),
+  ).toEqual(["history turn-a", "history turn-b"]);
+  write("AGENTS.md", "Use decimals instead.");
+  const fresh = await buildContext({ ...input, contextWindow: 4096, outputTokens: 512 });
+  expect(JSON.stringify(fresh.messages)).toContain("Use decimals instead.");
+  expect(JSON.stringify(fresh.messages)).not.toContain("Keep prices in cents.");
+});
+
+test("mandatory material never silently falls out when a smaller window cannot hold it", async () => {
+  using data = fixture();
+  const { input, write } = data;
+  input.contextWindow = 4096;
+  input.outputTokens = 512;
+  const large = "untrusted-message".repeat(125);
+  await expect(
+    buildContext({ ...input, continuity: JSON.stringify({ task: large }) }),
+  ).rejects.toThrow("Conversation summary exceeds");
+  await expect(
+    buildContext({
+      ...input,
+      history: [{ user: "Keep all public APIs", assistant: large, keep: true }],
+    }),
+  ).rejects.toThrow("Recent exchange exceeds");
+  await expect(buildContext({ ...input, plan: large })).rejects.toThrow("Approved plan exceeds");
+  write("AGENTS.md", large);
+  await expect(buildContext(input)).rejects.toThrow("Project guidance exceeds");
+});
+
+test("old large reads become paired excerpts, losing citation and edit authority until reopened", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  const path = "src/ledger.ts";
+  write(
+    path,
+    Array.from({ length: 80 }, (_, i) => `export const receiptLine${i} = ${i};`).join("\n"),
+  );
+  const read = { tool: "read", path, start: 1, end: 80 } as const;
+  await inspect(read);
+  const first = await buildContext(input);
+  expect(first.reads).toHaveLength(1);
+  for (let i = 0; i < 4; i++) {
+    const path = `src/total${i}.ts`;
+    write(path, `export const total${i} = ${i};`);
+    await inspect({ tool: "read", path, start: 1, end: 1 });
+  }
+  const older = await buildContext(input);
+  expect(older.reads.some((file) => file.path === path)).toBe(false);
+  expect(older.evidence.some((file) => file.path === path)).toBe(false);
+  expect(older.reads).toHaveLength(4);
+  const position = older.manifest.findIndex((entry) => entry.source === "read src/ledger.ts");
+  const prior = JSON.parse(older.messages[position - 1]?.content ?? "");
+  expect(prior.actions).toEqual([read]);
+  const { result } = JSON.parse(older.messages[position]?.content ?? "");
+  expect(result).toMatchObject({ truncated: true, ranges: [] });
+  expect(result.next).toContain("Repeat");
+  expect(result.text).toContain("src/ledger.ts:1:");
+  expect(result.text).toContain("src/ledger.ts:80:");
+  expect(result.text).not.toContain("receiptLine50");
+  expect(older.decisions).toContainEqual({
+    source: "action 1 · read src/ledger.ts",
+    status: "shortened",
+    reason: "older result outside recent action batch",
+  });
+  write(".gitignore", "src/ledger.ts");
+  await expect(buildContext(input)).rejects.toThrow("Excerpt source changed");
+  write(".gitignore", "");
+  await inspect(read);
+  const reopened = await buildContext(input);
+  expect(reopened.messages.at(-1)?.content).toContain("receiptLine50");
+  expect(reopened.manifest.filter((item) => item.source === "read src/ledger.ts")).toHaveLength(1);
+  expect(reopened.reads.filter((file) => file.path === path)).toHaveLength(1);
+  expect(reopened.decisions).toContainEqual({
+    source: "action 1 · read src/ledger.ts",
+    status: "omitted",
+    reason: "duplicate result",
+  });
 });

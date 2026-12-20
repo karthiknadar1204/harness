@@ -1,5 +1,11 @@
 import { relative } from "node:path";
-import { buildContext, type ContextInput, type ProjectRetrieval } from "@repo/context";
+import {
+  buildContext,
+  type ContextInput,
+  ContextLimitError,
+  type ProjectRetrieval,
+  requestLimits,
+} from "@repo/context";
 import {
   type GenerationEvent,
   generationRequestSchema,
@@ -18,12 +24,12 @@ import {
   historyRecord,
   recordContextStep,
 } from "@repo/session";
-import { type Evidence, inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
+import { inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { ProjectChanged, projectVersion } from "@repo/workspace";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
-import { inspectionOutcome, repeatedActions } from "./repeated-actions.ts";
+import { inspectionOutcome, reopenMissing, repeatedActions } from "./repeated-actions.ts";
 import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
 
 type Options = RunOptions & {
@@ -65,6 +71,7 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
   const question = contextPrompt(input);
   const claim = beginContext(db, {
     cwd: relative(workspace.root, input.cwd),
+    localWindow: input.localWindow,
     state,
     prompt,
     key,
@@ -103,7 +110,8 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
     result = await inspectTurn({ ...input, signal }, claim.turn, question).catch(
       (error: unknown) => {
         if (signal.aborted) return stop(key, "cancelled", "cancelled");
-        if (error instanceof RangeError) return stop(key, "limit", "context limit");
+        if (error instanceof ContextLimitError) return stop(key, "context_limit", error.message);
+        if (error instanceof RangeError) return stop(key, "context_limit", "context limit");
         if (error instanceof ProjectChanged) return stop(key, "stale", "checkout changed");
         if (error instanceof ConversationChanged) return stop(key, "stale", "conversation changed");
         return stop(key, "uncertain", "interrupted");
@@ -147,6 +155,9 @@ async function inspectTurn(
     destination,
   } = input;
   const { mode, conversationId } = state;
+  const capacity = requestLimits(selection, input.localWindow, limits);
+  if (!capacity) return stop(key, "unavailable", "unknown model limits");
+  const { contextWindow, outputTokens } = capacity;
   const retrieval = await input.retrieval.map(cwd, question.prompt, signal);
   const previous = contextHistory(db, {
     conversationId,
@@ -154,19 +165,13 @@ async function inspectTurn(
     connection: provider.kind,
   });
   const actions: ContextInput["actions"] = [];
-  const delivered = new Set<Evidence>();
-  const deliveredReads = new Set<Evidence>();
+  const reopen = reopenMissing();
   let correction: string | undefined;
   let corrections = 0;
   let answerOnly = false;
   const { budget } = input;
   const calls: Usage[] = [];
   const repeated = repeatedActions();
-  const contextWindow = Math.min(limits.window, selection?.model.contextWindow ?? limits.window);
-  const outputTokens = Math.min(
-    limits.outputTokens,
-    selection?.budget?.reservedOutputTokens ?? limits.outputTokens,
-  );
   for (let position = 1; budget.steps < limits.steps; position++) {
     signal.throwIfAborted();
     const history = previous.filter(
@@ -184,7 +189,15 @@ async function inspectTurn(
           )
         : null;
     const overhead = format ? inspectionOverhead(format) : 0;
-    const { messages, manifest, evidence, reads, candidates } = await buildContext({
+    const {
+      messages,
+      manifest,
+      evidence: files,
+      reads,
+      candidates,
+      budget: report,
+      decisions,
+    } = await buildContext({
       workspace,
       retrieval,
       cwd,
@@ -195,22 +208,15 @@ async function inspectTurn(
       ...(correction ? { correction } : {}),
       plan,
       actions,
-      contextWindow: contextWindow - overhead,
+      contextWindow,
+      schemaTokens: overhead,
       outputTokens,
       signal,
     });
-    if (format) manifest.push({ source: "response schema", tokens: overhead });
     correction = undefined;
-    for (const file of evidence) delivered.add(file);
-    for (const file of reads) deliveredReads.add(file);
-    const files = [...delivered];
     if (!files.every((file) => verifyEvidence(workspace, file)))
       return stop(key, "stale", "evidence changed");
-    const cost = reserveCost(
-      selection?.model ?? null,
-      manifest.reduce((sum, item) => sum + item.tokens, 0),
-      outputTokens,
-    );
+    const cost = reserveCost(selection?.model ?? null, report.estimated, outputTokens);
     if (!(budget.spent + cost <= limits.usd)) return stop(key, "limit", "cost limit");
     budget.steps++;
     const callId = operationKeySchema.parse(`context-${fingerprint({ key, position })}`);
@@ -277,7 +283,7 @@ async function inspectTurn(
             files,
           );
           const { text, ...receipt } = edits.length
-            ? verifyProposal(workspace, key, edits, [...deliveredReads], answer)
+            ? verifyProposal(workspace, key, edits, reads, answer)
             : answer;
           return {
             reason: "complete",
@@ -311,7 +317,11 @@ async function inspectTurn(
         signal.throwIfAborted();
         if (!result) return stop(key, "denied", "inspection denied");
         batch.push({ action, result });
-        if (repeated(action, result)) continue;
+        if (repeated(action, result)) {
+          const current = action.tool === "read" ? reads : files;
+          const pending = actions.slice(before).flatMap((entry) => entry.result.files);
+          if (!reopen(action, result, [...current, ...pending])) continue;
+        }
 
         actions.push({ action, result });
       }
@@ -329,6 +339,9 @@ async function inspectTurn(
     } finally {
       recordContextStep(db, turn, position, {
         callId,
+        modelId,
+        budget: report,
+        decisions,
         manifest,
         actions: batch,
         candidates,

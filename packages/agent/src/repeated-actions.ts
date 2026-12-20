@@ -26,6 +26,18 @@ export function repeatedActions() {
   };
 }
 
+export function reopenMissing() {
+  const reopened = new Set<string>();
+  return (action: Inspection, result: InspectionResult, current: readonly Evidence[]) => {
+    if (action.tool !== "read" && action.tool !== "search") return false;
+    if (result.files.every((file) => current.some((prior) => covers(prior, file)))) return false;
+    const key = fingerprint(result.files);
+    if (reopened.has(key)) return false;
+    reopened.add(key);
+    return true;
+  };
+}
+
 export function inspectionOutcome(
   batch: readonly Inspection[],
   newActions: number,

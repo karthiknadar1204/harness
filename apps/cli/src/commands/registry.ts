@@ -80,7 +80,9 @@ export async function openController({
     protectedRoots: [settings.stateDir, settings.configDir, cacheDirectory()],
   };
   const tool = localTools(db, tools);
-  const retrieval = createRetrieval(tools);
+  let retrieval = createRetrieval(tools);
+  let indexedModel: string | null = null;
+  const localWindow = choice?.kind === "local" ? choice.contextWindow : null;
   const sessions = sessionCommands(db, tools, settings.stateDir, () => {
     if (worktreeIdentity(workspace, profile) !== worktreeId)
       throw new ConversationChanged("Workspace changed. Start Harness again.");
@@ -96,9 +98,16 @@ export async function openController({
     profileModel: settings.profileModel,
   };
 
-  const inference = choice ? { kind: choice.kind, modelId: choice.modelId, withContext } : null;
+  const inference = choice
+    ? {
+        kind: choice.kind,
+        modelId: choice.modelId,
+        withContext,
+        ...(localWindow ? { localWindow } : {}),
+      }
+    : null;
   function execute(input: string, key: OperationKey, expected: CommandState | null) {
-    if (input.trim() === "/context") {
+    if (/^\/context(?:\s|$)/.test(input.trim())) {
       sessions.trust();
       const state = expected ?? readCommandState(db);
       return { state, events: contextCommand(db, tools, state, input, key) };
@@ -236,6 +245,7 @@ export async function openController({
         provider,
         context,
         explicit: choice.modelId,
+        localWindow,
         destination,
         prompt,
         key,
@@ -248,6 +258,8 @@ export async function openController({
         provider.kind === "local" ? null : resolveModel(context, state, choice.modelId, Date.now());
       const modelId = selection?.model.id ?? choice.modelId;
       if (!modelId) throw new Error("A context model is required.");
+      if (indexedModel !== null && indexedModel !== modelId) retrieval = createRetrieval(tools);
+      indexedModel = modelId;
       return runContext({
         ...options,
         retrieval,

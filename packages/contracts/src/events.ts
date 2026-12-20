@@ -54,6 +54,7 @@ const statusSchema = z.strictObject({
       kind: z.enum(["managed", "direct", "local"]),
       modelId: modelIdSchema.nullable(),
       withContext: z.boolean(),
+      localWindow: z.int().positive().optional(),
     })
     .optional(),
   mode: modeSchema,

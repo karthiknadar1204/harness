@@ -114,6 +114,7 @@ export const generationEventSchema = z.discriminatedUnion("type", [
       "conflict",
       "expired",
       "limit",
+      "context_limit",
       "stale",
       "invalid_response",
       "repeated",

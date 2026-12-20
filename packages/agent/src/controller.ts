@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { inputAllowance, requestLimits } from "@repo/context";
 import {
   type CommandEvents,
   type CommandName,
@@ -8,8 +9,15 @@ import {
   modeSchema,
 } from "@repo/contracts/events";
 import type { OperationKey } from "@repo/contracts/operations";
-import { activeModel, disabledReason, type ModelContext, modelChoices } from "./catalogue.ts";
+import {
+  activeModel,
+  disabledReason,
+  type ModelContext,
+  modelChoices,
+  resolveModel,
+} from "./catalogue.ts";
 import { commandEvents } from "./events.ts";
+import { limits } from "./limits.ts";
 import type { AgentMode } from "./types.ts";
 
 export type CommandContext = ModelContext & {
@@ -53,7 +61,7 @@ const commands = {
   diff: "/diff [turn-id]  Show the latest or selected edit and conflicts",
   logs: "/logs [id] [page]  Inspect a command and its redacted output",
   report: "/report [turn-id]  Read the saved verification result",
-  context: "/context        Inspect the latest sources, steps and estimated token counts",
+  context: "/context [step]  Inspect sources, omissions and estimated and reported token counts",
   "approve-plan": "/approve-plan <request-id>   Retain a reviewed plan in this conversation",
   usage: "/usage          Show recent calls and charges for this conversation",
   model: "/model [id]     Browse models or select one for this conversation",
@@ -185,10 +193,12 @@ export function runCommand({ context, state, input, requestId }: Request): Step 
         return message("model", "Unknown model. Use /model to see the catalogue.", invalid, state);
       const reason = disabledReason(choice);
       if (reason) return message("model", `${choice.id} · ${reason}.`, invalid, state);
-      return message("model", `Model set to ${choice.id}.`, success, {
-        ...state,
-        modelId: choice.id,
-      });
+      const next = { ...state, modelId: choice.id };
+      const capacity = requestLimits(resolveModel(context, next, null, now), null, limits);
+      const budget = capacity
+        ? `Context budget · ${inputAllowance(capacity.contextWindow, capacity.outputTokens, 0).inputLimit} input including tools · ${capacity.outputTokens} reserved output`
+        : "Unknown token limits. Choose a model with known limits before sending a prompt.";
+      return message("model", `Model set to ${choice.id}.\n${budget}`, success, next);
     }
     case "/new": {
       const conversationId = randomUUID();

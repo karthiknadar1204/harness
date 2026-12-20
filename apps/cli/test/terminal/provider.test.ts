@@ -37,11 +37,19 @@ for (const prefix of [[], ["exec", "hello"]]) {
       account: false,
       provider: { kind: "local", modelId: "local/tiny", baseUrl },
     });
+    expect(parse(...local, "--context-window", "8192")).toMatchObject({
+      provider: { contextWindow: 8192 },
+    });
   });
 
   test(`${name} rejects ambiguous or unsafe provider arguments before loading credentials`, () => {
     for (const args of [
       ["--provider", "unknown"],
+      ["--context-window", "8192"],
+      [...direct, "--context-window", "8192"],
+      [...local, "--context-window", "0"],
+      [...local, "--context-window", "1.5"],
+      [...local, "--context-window", "9007199254740992"],
       ["--provider", "direct"],
       ["--provider", "direct", "--model", "anthropic/test"],
       ["--provider", "local", "--model", "local/tiny"],

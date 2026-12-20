@@ -59,6 +59,7 @@ export type Command =
 
 const providerOptions = {
   context: { type: "boolean" },
+  "context-window": { type: "string" },
   provider: { type: "string" },
   model: { type: "string" },
   "base-url": { type: "string" },
@@ -67,6 +68,7 @@ const providerOptions = {
 
 function selection(values: {
   context?: boolean | undefined;
+  "context-window"?: string | undefined;
   provider?: string | undefined;
   model?: string | undefined;
   "base-url"?: string | undefined;
@@ -74,6 +76,14 @@ function selection(values: {
 }): { account: boolean; provider?: ProviderChoice } {
   const kind = values.provider ?? (values.model !== undefined ? "managed" : undefined);
   const baseUrl = values["base-url"];
+  const requested = values["context-window"];
+  if (
+    requested !== undefined &&
+    (kind !== "local" || !/^[1-9]\d*$/.test(requested) || !Number.isSafeInteger(Number(requested)))
+  )
+    throw new Error(
+      "--context-window requires --provider local and a positive integer token limit.",
+    );
   if (kind !== "local" && baseUrl !== undefined)
     throw new Error("--base-url requires --provider local.");
   if (kind === undefined && values.context)
@@ -96,7 +106,15 @@ function selection(values: {
   if (!modelId?.startsWith("local/") || !baseUrl)
     throw new Error("Local inference requires --model local/MODEL and --base-url.");
   localProvider(baseUrl);
-  return { account: false, provider: { kind, modelId, baseUrl } };
+  return {
+    account: false,
+    provider: {
+      kind,
+      modelId,
+      baseUrl,
+      contextWindow: requested === undefined ? null : Number(requested),
+    },
+  };
 }
 
 function parseProvider(args: string[]): Command {

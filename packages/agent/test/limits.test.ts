@@ -6,7 +6,7 @@ import { bundledCatalogue } from "@repo/models/catalogue";
 import { inspectWorkspace } from "@repo/tools";
 import { workspaceIdentity } from "@repo/workspace";
 import { limits, reserveCost, totalUsage } from "../src/limits.ts";
-import { inspectionOutcome, repeatedActions } from "../src/repeated-actions.ts";
+import { inspectionOutcome, reopenMissing, repeatedActions } from "../src/repeated-actions.ts";
 
 test("a repeated literal search stops within the step budget unless the evidence changed", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-repeat-")));
@@ -41,6 +41,12 @@ test("reads repeat only ranges returned for the same file version", async () => 
     }
     const source = "export const cents = 7;\n".repeat(7);
     writeFileSync(join(root, "money.js"), source);
+    const reopen = reopenMissing();
+    const action = { tool: "read", path: "money.js", start: 1, end: 3 } as const;
+    const result = await inspectWorkspace(workspace, action, signal);
+    expect(reopen(action, result, result.files)).toBe(false);
+    expect(reopen(action, result, [])).toBe(true);
+    expect(reopen(action, result, [])).toBe(false);
     writeFileSync(join(root, "cart.js"), source);
     const search = { tool: "search", path: ".", query: "cents" } as const;
     expect(repeated(search, await inspectWorkspace(workspace, search, signal))).toBe(false);

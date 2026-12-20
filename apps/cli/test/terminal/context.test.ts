@@ -3,6 +3,41 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { terminalFixture } from "./pty.ts";
 
+test("local request windows cover plain and contextual prompts before provider dispatch", () => {
+  using t = terminalFixture();
+  const run = (...args: string[]) =>
+    t.launch(t.repo, ["exec", "--trust-root", t.repo, ...args], null);
+  const small = [
+    "--provider",
+    "local",
+    "--model",
+    "local/small",
+    "--base-url",
+    "http://127.0.0.1:1/v1",
+    "--context-window",
+    "1024",
+  ];
+  const question = "Find where total is defined";
+  expect(run(...small, "/status").text).toContain("1,024 local model window");
+  expect(run(...small, "🙂".repeat(250)).text).toContain("Narrow the task");
+  const blocked = run(...small, "--context", "--request-id", "small", question);
+  expect(blocked.code).toBe(1);
+  expect(blocked.text).toContain("choose a larger model");
+  expect(run(...small, "--context", "--request-id", "small", question)).toEqual(blocked);
+  expect(run("/usage").text).toContain("No usage");
+  expect(run("/context").text).toContain("exceeds the context budget");
+  const large = [...small.slice(0, -1), "8192", "--context"];
+  expect(run(...large, "--request-id", "small", question).text).toContain("conflict");
+  expect(run(...large, question).text).toContain("outcome unknown");
+  const report = run("/context 1");
+  expect(report.code).toBe(0);
+  expect(report.text).toContain("local/small · window 8192 · reserved output 1536 · margin 820");
+  expect(report.text).toContain("/5836 tokens");
+  expect(report.text).toContain("Provider token counts unavailable");
+  expect(report.text).not.toContain(question);
+  expect(run("/context 2").code).toBe(1);
+}, 15000);
+
 test("a manifest shows candidates separately and refuses stale results after a branch switch", () => {
   using t = terminalFixture();
   const run = (...args: string[]) =>
