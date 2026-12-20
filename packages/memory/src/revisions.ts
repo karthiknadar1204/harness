@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { immediate } from "@repo/session";
+import { discardMigrationBackups, immediate } from "@repo/session";
 import type { ToolWorkspace } from "@repo/tools";
 import { current, requireWorkspace } from "./invalidate.ts";
 import { append, changeStatus, duplicate, type Lesson, revisions } from "./store.ts";
@@ -28,6 +28,7 @@ function withdraw(db: Database, history: Lesson[], lesson: Lesson, kind: "delete
         entry.status === "pending" || entry.status === "approved" || entry.status === "suppressed",
     ) ?? history[0];
   if (selected !== lesson) throw new Error("A newer revision exists. Review it first.");
+  discardMigrationBackups(db);
   if (kind === "delete") {
     db.exec("PRAGMA secure_delete=ON");
     db.run("DELETE FROM memory_topics WHERE id=?", [lesson.id]);
@@ -62,7 +63,10 @@ export function decide(
       if (active) changeStatus(db, active, "superseded");
       return changeStatus(db, lesson, "approved");
     }
-    if (kind === "expire" && lesson === active) return changeStatus(db, lesson, "expired");
+    if (kind === "expire" && lesson === active) {
+      discardMigrationBackups(db);
+      return changeStatus(db, lesson, "expired");
+    }
     if (pending && lesson !== pending) throw new Error("Review the pending replacement first.");
     if (kind === "edit" && (lesson === pending || lesson === active)) {
       requireCurrent(workspace, lesson);

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { CommandState } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
 import { unresolvedAction } from "./actions.ts";
+import { discardMigrationBackups } from "./backup.ts";
 import { writeActiveState } from "./command-state.ts";
 import { retireRequests } from "./erased.ts";
 import { markExpired } from "./recover.ts";
@@ -94,6 +95,7 @@ export function prepareDeletion(db: Database, expected: CommandState, targetId: 
         writeActiveState(db, state);
       }
       purge(db, targetId);
+      discardMigrationBackups(db);
       return state;
     });
   }

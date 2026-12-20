@@ -4,20 +4,8 @@ import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { fingerprint, type JournalScope, journalScopeSchema } from "@repo/contracts/operations";
 import { outsideWorkspace } from "@repo/workspace";
-import initial from "../migrations/0001.sql" with { type: "text" };
-import modelEvents from "../migrations/0002.sql" with { type: "text" };
-import commands from "../migrations/0003.sql" with { type: "text" };
-import decisions from "../migrations/0004.sql" with { type: "text" };
-import generations from "../migrations/0005.sql" with { type: "text" };
-import context from "../migrations/0006.sql" with { type: "text" };
-import edits from "../migrations/0007.sql" with { type: "text" };
-import recovery from "../migrations/0008.sql" with { type: "text" };
-import artifacts from "../migrations/0009.sql" with { type: "text" };
-import history from "../migrations/0010.sql" with { type: "text" };
-import summaries from "../migrations/0011.sql" with { type: "text" };
-import learning from "../migrations/0012.sql" with { type: "text" };
-import assessment from "../migrations/0013.sql" with { type: "text" };
-import actions from "../migrations/0014.sql" with { type: "text" };
+import { migrationBackups } from "./backup.ts";
+import { journalVersion, migrate, readVersion } from "./migrate.ts";
 import { markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
@@ -63,6 +51,10 @@ async function journalFile(stateDir: string, root: string | null, digest: string
   }
 
   const path = join(await realpath(resolved), `${digest}.sqlite`);
+  if (!lstatSync(path, { throwIfNoEntry: false }) && migrationBackups(path).length)
+    throw new Error(
+      "Missing journal with existing migration backups. Keep the backups for recovery.",
+    );
   try {
     await writeFile(path, "", { flag: "wx", mode: 0o600 });
   } catch (error) {
@@ -89,6 +81,7 @@ async function connect(path: string) {
     const db = new Database(path, { strict: true, readwrite: true, create: false });
     try {
       db.exec("PRAGMA busy_timeout = 0");
+      readVersion(db);
       const row = db.query<{ journal_mode: string }, []>("PRAGMA journal_mode = WAL").all()[0];
       if (row?.journal_mode !== "wal") throw new Error("SQLite WAL is unavailable.");
       return db;
@@ -102,40 +95,6 @@ async function connect(path: string) {
       }
       await Bun.sleep(25);
     }
-  }
-}
-
-function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
-  using versionQuery = db.prepare<{ user_version: number }, []>("PRAGMA user_version");
-  const version = versionQuery.get()?.user_version;
-  if (version === 0) {
-    db.exec(initial);
-    db.run("INSERT INTO journal_scope (id, digest, kind) VALUES (1, ?, ?)", [digest, kind]);
-  } else if (version === undefined || version < 1 || version > 14) {
-    throw new Error("Unsupported journal version. Check your Harness installation.");
-  }
-  const row = db
-    .query<{ digest: string }, [string]>(
-      "SELECT digest FROM journal_scope WHERE id = 1 AND kind = ?",
-    )
-    .get(kind);
-  if (row?.digest !== digest)
-    throw new Error("Journal scope does not match the selected account or workspace.");
-  if (version < 2) db.exec(modelEvents);
-  if (version < 3) db.exec(commands);
-  if (version < 4) db.exec(decisions);
-  if (version < 5) db.exec(generations);
-  if (version < 6) db.exec(context);
-  if (version < 7) db.exec(edits);
-  if (version < 8) db.exec(recovery);
-  if (version < 9) db.exec(artifacts);
-  if (version < 10) db.exec(history);
-  if (version < 11) db.exec(summaries);
-  if (version < 12) db.exec(learning);
-  if (version < 13) db.exec(assessment);
-  if (version < 14) {
-    db.exec(actions);
-    db.exec("PRAGMA user_version = 14");
   }
 }
 
@@ -178,7 +137,7 @@ export function readLinkedJournal<T>(
   }
   using source = new Database(file, { readonly: true, strict: true });
   source.exec("PRAGMA query_only=ON; BEGIN");
-  if (!matches(source, digest)) return null;
+  if (readVersion(source) !== journalVersion || !matches(source, digest)) return null;
   return read(source);
 }
 

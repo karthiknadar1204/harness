@@ -8,6 +8,7 @@ export {
   unresolvedAction,
 } from "./actions.ts";
 export { beginRun, finishRun, type ProcessOutput, pendingRun, readLog } from "./artifacts.ts";
+export { discardMigrationBackups } from "./backup.ts";
 export { branchParent, forkConversation } from "./branches.ts";
 export {
   type Checkpoint,
@@ -48,6 +49,7 @@ export {
   type GenerationInput,
   type GenerationLease,
 } from "./generations.ts";
+export { journalVersion } from "./migrate.ts";
 export { listModelChanges, readTurnModel, type TurnModels } from "./model-events.ts";
 export {
   acknowledgePreference,

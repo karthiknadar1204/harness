@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fingerprint } from "@repo/contracts/operations";
@@ -77,6 +77,38 @@ function required(lesson: Lesson | null) {
   if (!lesson) throw new Error("Expected a saved lesson");
   return lesson;
 }
+
+test("upgrades preserve active and withdrawn revisions, then remove obsolete snapshots on withdrawal", async () => {
+  for (const kind of ["suppress", "expire", "delete"] as const) {
+    using p = await project();
+    const first = p.approve();
+    const other = required(
+      propose(p.db, {
+        ...p.candidate(),
+        topic: fingerprint("shipping"),
+        text: "Check receipt shipping separately.",
+      }),
+    );
+    const inactive = required(
+      decide(p.db, p.workspace, other.id, {
+        kind: "suppress",
+        ...reviewed(other),
+      }),
+    );
+    p.db.exec("DROP TABLE action_runs; DROP TABLE hook_grants; PRAGMA user_version=13");
+    using current = await openJournal(p.options);
+    const backup = `${p.db.filename}.v13.backup`;
+    expect(existsSync(backup)).toBeTrue();
+    expect(revisions(current, first.id)).toEqual([first]);
+    expect(revisions(current, inactive.id)).toEqual([inactive]);
+    expect(search(current, p.workspace, "receipt", null)).toMatchObject([first]);
+    decide(current, p.workspace, first.id, { kind, ...reviewed(first) });
+    expect(existsSync(backup)).toBeFalse();
+    using reopened = await openJournal(p.options);
+    expect(search(reopened, p.workspace, "receipt", null)).toEqual([]);
+    expect(revisions(reopened, inactive.id)).toEqual([inactive]);
+  }
+});
 
 test("only an approved version of the verified fix is eligible across restarts", async () => {
   using p = await project();
