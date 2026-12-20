@@ -1,13 +1,9 @@
+import { modelIdSchema } from "./identifiers.ts";
+
+export { type ModelId, modelIdSchema } from "./identifiers.ts";
+
 import { z } from "zod";
 import { fingerprint } from "./fingerprint.ts";
-
-export const modelIdSchema = z
-  .string()
-  .max(256)
-  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\/[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/)
-  .refine((id) => !id.endsWith("-batch"))
-  .brand<"ModelId">();
-export type ModelId = z.infer<typeof modelIdSchema>;
 
 const label = z
   .string()

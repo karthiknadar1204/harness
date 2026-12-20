@@ -1,12 +1,15 @@
+import { statusSchema } from "./identifiers.ts";
+
+export {
+  type OperationKey,
+  type OperationStatus,
+  operationKeySchema,
+  statusSchema,
+} from "./identifiers.ts";
+
 import { z } from "zod";
 import { accountOriginSchema } from "./account.ts";
 import { modelIdSchema } from "./models.ts";
-
-export const operationKeySchema = z
-  .string()
-  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/)
-  .brand<"OperationKey">();
-export type OperationKey = z.infer<typeof operationKeySchema>;
 
 export const operationKindSchema = z.enum([
   "turn",
@@ -15,16 +18,6 @@ export const operationKindSchema = z.enum([
   "model-preference",
 ]);
 export type OperationKind = z.infer<typeof operationKindSchema>;
-
-export const statusSchema = z.enum([
-  "claimed",
-  "running",
-  "succeeded",
-  "failed",
-  "cancelled",
-  "uncertain",
-]);
-export type OperationStatus = z.infer<typeof statusSchema>;
 
 export const receiptSchema = z.strictObject({
   id: z.uuid(),
