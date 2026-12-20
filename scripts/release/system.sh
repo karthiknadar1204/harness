@@ -30,6 +30,9 @@ esac
 version=$(bun -p 'require("./apps/cli/package.json").version')
 bash scripts/release/test-install.sh "$version" "$work/bin" "$out"
 stage=website
+api_port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+export HARNESS_API_ORIGIN="http://127.0.0.1:$api_port"
+printf 'System test API · %s\n' "$HARNESS_API_ORIGIN"
 bun run --cwd apps/web build
 stage=provider
 bash scripts/release/with-model.sh bun evals/release/run.ts

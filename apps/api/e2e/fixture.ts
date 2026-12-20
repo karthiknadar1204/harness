@@ -82,14 +82,22 @@ async function startDevices(cleanup: Cleanup, generation: GenerationConfig | nul
     }
   });
   router.route("/", response.app);
-  api = listen(router, 3001);
+  const target = new URL(process.env.HARNESS_API_ORIGIN ?? "http://127.0.0.1:3001");
+  const apiPort = Number(target.port);
+  if (
+    target.protocol !== "http:" ||
+    !["localhost", "127.0.0.1"].includes(target.hostname) ||
+    !apiPort
+  )
+    throw new Error("Account tests require a local HTTP API with an explicit port.");
+  api = listen(router, apiPort);
   async function loseUploadResponse(run: () => Promise<void>) {
     interrupt = true;
     await run();
     if (!stopped || interrupt) throw new Error("Expected an interrupted upload.");
     await stopped;
     stopped = undefined;
-    api = listen(router, 3001);
+    api = listen(router, apiPort);
   }
   const terminal = await createTerminal(origin);
   cleanup.unshift(terminal.close);
