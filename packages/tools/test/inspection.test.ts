@@ -13,9 +13,11 @@ import { devNull, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { workspaceIdentity } from "@repo/workspace";
 import {
+  collectSources,
   type Inspection,
   inspectionSchema,
   inspectWorkspace,
+  sourceIsCurrent,
   verifyEvidence,
 } from "../src/index.ts";
 
@@ -53,6 +55,46 @@ function fixture() {
     },
   };
 }
+
+test("the source catalog respects project boundaries, generated output and changed rules", async () => {
+  using t = fixture();
+  t.write(".gitignore", "ignored/\n");
+  t.write("src/money.ts", "export const cents = 1;\npassword=hidden");
+  t.write("src/cart.ts", "export const cart = [];");
+  for (const path of [
+    "dist/a.ts",
+    "node_modules/b.ts",
+    "private/c.ts",
+    "ignored/d.ts",
+    "account/e.ts",
+    "src/AGENTS.md",
+    "src/schema.generated.ts",
+    "src/api.gen.ts",
+    "src/__generated__/schema.ts",
+    "generated/index.js",
+    "src/.env",
+    "vendor/source.ts",
+    "other/.git/HEAD",
+    "other/nested.ts",
+  ])
+    t.write(path, "hidden");
+  t.write("src/output.ts", "// @generated\nexport const hidden = 2;");
+  t.write("../outer.ts", "hidden");
+  symlinkSync(join(t.home, "outer.ts"), join(t.root, "linked.ts"));
+  const priority = ["ignored/d.ts", "other/nested.ts", "../outer.ts", "src/money.ts"];
+  const { files, partial } = await collectSources(t.workspace, priority, AbortSignal.timeout(5000));
+  expect(partial).toBe(false);
+  expect(files.map((f) => f.path)).toEqual(["src/money.ts", "src/cart.ts"]);
+  expect(JSON.stringify(files)).not.toContain("hidden");
+  const [money, cart] = files;
+  if (!money || !cart) throw new Error("Missing expected files");
+  expect(sourceIsCurrent(t.workspace, money)).toBe(true);
+  t.write("src/.ignore", "money.ts");
+  t.write("src/cart.ts", "export const cart = [1];");
+  expect(sourceIsCurrent(t.workspace, money)).toBe(false);
+  expect(sourceIsCurrent(t.workspace, cart)).toBe(false);
+  await expect(collectSources(t.workspace, priority, AbortSignal.abort())).rejects.toThrow();
+});
 
 test("inspection requests reject extra fields, writes, unsafe paths and invalid ranges", () => {
   for (const input of [
