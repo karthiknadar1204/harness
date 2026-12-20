@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { Usage } from "@repo/contracts/generations";
 import type { Catalogue, Model } from "@repo/contracts/models";
+import type { OperationKey } from "@repo/contracts/operations";
 import { assessmentUsage } from "@repo/learning";
 import { type Connection, conversationUsage } from "@repo/session";
 
@@ -52,6 +53,7 @@ function emptyTotals() {
     output: 0,
     missing: 0,
     unknown: 0,
+    pending: 0,
     estimates: 0,
     estimated: 0n,
     actual: 0n,
@@ -65,18 +67,28 @@ function summary(connection: Connection, row: ReturnType<typeof emptyTotals>) {
     `${row.input} in / ${row.output} out`,
   ];
   if (row.missing) fields.push(`${row.missing} missing token counts`);
-  if (row.calls > row.estimates + row.unknown) fields.push(`${usd(row.actual)} recorded`);
+  if (row.calls > row.estimates + row.unknown + row.pending)
+    fields.push(`${usd(row.actual)} recorded`);
   if (row.estimates) fields.push(`${usd(row.estimated)} estimated at current catalogue rates`);
+  if (row.pending) fields.push(`${row.pending} pending`);
   if (row.unknown)
-    fields.push(`${row.unknown} ${connection === "managed" ? "pending" : "unpriced"}`);
+    fields.push(`${row.unknown} ${connection === "managed" ? "with unknown cost" : "unpriced"}`);
   return fields.join(" · ");
 }
 
 function* calls(db: Database, conversationId: string) {
-  yield* conversationUsage(db, conversationId);
+  for (const row of conversationUsage(db, conversationId)) {
+    yield {
+      ...row,
+      review: false,
+      unconfirmed: row.status === "failed" && !row.generationId && !row.usage,
+    };
+  }
   for (const row of assessmentUsage(db, conversationId)) {
     yield {
       ...row,
+      review: true,
+      unconfirmed: row.status === "failed" && !row.usage,
       usage: row.usage ?? null,
       connection: row.provider,
       purpose: "learning",
@@ -84,6 +96,22 @@ function* calls(db: Database, conversationId: string) {
       createdAt: row.updatedAt,
     };
   }
+}
+
+type Candidate = { callId: OperationKey; review: boolean; updatedAt: number; settled: boolean };
+
+export function pendingUsage(db: Database, conversationId: string) {
+  const pending: Candidate[] = [];
+  for (const row of calls(db, conversationId)) {
+    if (row.connection !== "managed" || row.unconfirmed || !row.callId || row.status === "started")
+      continue;
+    const settled = row.usage?.costUsd != null;
+    if (settled && row.provider !== "vercel") continue;
+    pending.unshift({ callId: row.callId, review: row.review, updatedAt: row.updatedAt, settled });
+    pending.sort((a, b) => Number(a.settled) - Number(b.settled) || a.updatedAt - b.updatedAt);
+    if (pending.length > 10) pending.pop();
+  }
+  return pending;
 }
 
 export function conversationReport(db: Database, conversationId: string, catalogue: Catalogue) {
@@ -102,7 +130,7 @@ export function conversationReport(db: Database, conversationId: string, catalog
     const actual = usage?.costUsd ?? null;
     const estimated =
       actual === null && connection === "direct" ? estimate(usage, prices.get(modelId)) : null;
-    let cost = connection === "managed" ? "cost pending" : "cost unknown";
+    let cost = "cost unknown";
     if (actual !== null) {
       total.actual += amount(actual);
       cost = `$${actual} USD`;
@@ -110,6 +138,9 @@ export function conversationReport(db: Database, conversationId: string, catalog
       total.estimates++;
       total.estimated += estimated;
       cost = `${usd(estimated)} estimated`;
+    } else if (connection === "managed" && !row.unconfirmed) {
+      total.pending++;
+      cost = "cost pending";
     } else total.unknown++;
 
     if (recent.length === 8 && row.createdAt <= (recent.at(-1)?.at ?? 0)) continue;

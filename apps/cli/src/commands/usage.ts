@@ -1,37 +1,14 @@
 import type { Database } from "bun:sqlite";
 import type { Catalogue } from "@repo/contracts/models";
-import type { OperationKey } from "@repo/contracts/operations";
-import { assessmentUsage, reconcileAssessmentUsage } from "@repo/learning";
-import { listUsage, readGenerationDigest, readTransaction, reconcileUsage } from "@repo/session";
+import { reconcileAssessmentUsage } from "@repo/learning";
+import { readGenerationDigest, readTransaction, reconcileUsage } from "@repo/session";
 import type { UsageCommand } from "../args.ts";
 import { verifiedSession } from "../auth/session.ts";
 import { accountReport, accountSummary } from "../render/usage.ts";
 import { loadSettings } from "../settings.ts";
-import { conversationReport } from "./conversation-usage.ts";
+import { conversationReport, pendingUsage } from "./conversation-usage.ts";
 
 type Session = Awaited<ReturnType<typeof verifiedSession>>;
-
-function pendingUsage(db: Database, conversationId: string) {
-  const pending: { callId: OperationKey; review: boolean }[] = [];
-  for (const row of listUsage(db, conversationId)) {
-    if (row.connection !== "managed" || (row.usage?.costUsd != null && row.provider !== "vercel"))
-      continue;
-    pending.push({ callId: row.callId, review: false });
-    if (pending.length === 10) return pending;
-  }
-  for (const row of assessmentUsage(db, conversationId)) {
-    if (
-      !row.callId ||
-      row.provider !== "managed" ||
-      row.usage?.costUsd != null ||
-      row.status === "started"
-    )
-      continue;
-    pending.push({ callId: row.callId, review: true });
-    if (pending.length === 10) break;
-  }
-  return pending;
-}
 
 export async function runUsage(command: UsageCommand) {
   const { profile } = await loadSettings();

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { generationRequestSchema } from "@repo/contracts/generations";
+import { readCatalogue } from "@repo/models/catalogue";
 import {
   appendGeneration,
   beginGeneration,
@@ -12,6 +14,8 @@ import {
 } from "@repo/session";
 import { worktreeIdentity } from "@repo/workspace";
 import { parseCommand } from "../../src/args.ts";
+import { pendingUsage } from "../../src/commands/conversation-usage.ts";
+import { usageReport } from "../../src/commands/usage.ts";
 import { run } from "./fixture.ts";
 import { terminalFixture } from "./pty.ts";
 
@@ -66,7 +70,7 @@ test("usage requires an account and never creates a workspace journal", () => {
   expect(existsSync(t.state)).toBeFalse();
 });
 
-async function writeHistory(t: ReturnType<typeof terminalFixture>) {
+async function historyFixture(t: ReturnType<typeof terminalFixture>) {
   const workspace = { root: t.repo, cwd: t.repo, kind: "git" } as const;
   const worktreeId = worktreeIdentity(workspace, "default");
   const db = await openJournal({
@@ -79,7 +83,7 @@ async function writeHistory(t: ReturnType<typeof terminalFixture>) {
     id: string,
     connection: Connection,
     costUsd: string | null,
-    activity?: "learning",
+    scenario?: "learning" | "denied" | "limit",
   ) {
     const prompt = "private project text";
     const request = generationRequestSchema.parse({
@@ -87,7 +91,7 @@ async function writeHistory(t: ReturnType<typeof terminalFixture>) {
       modelId: connection === "local" ? "local/offline" : "openai/gpt-5-mini",
       mode: state.mode,
       purpose: "answer",
-      ...(activity ? { activity } : {}),
+      ...(scenario === "learning" ? { activity: scenario } : {}),
       tools: false,
       maxOutputTokens: 128,
       messages: [{ role: "user", content: prompt }],
@@ -104,6 +108,10 @@ async function writeHistory(t: ReturnType<typeof terminalFixture>) {
     };
     const started = beginGeneration(db, input);
     if (started.kind !== "created") throw new Error(started.kind);
+    if (scenario === "denied" || scenario === "limit") {
+      appendGeneration(db, started.lease, { callId, type: "error", seq: 1, code: scenario });
+      return callId;
+    }
     appendGeneration(db, started.lease, { callId, type: "start", seq: 1 });
     appendGeneration(db, started.lease, {
       callId,
@@ -122,6 +130,19 @@ async function writeHistory(t: ReturnType<typeof terminalFixture>) {
     expect(beginGeneration(db, input).kind).toBe("replay");
     return callId;
   }
+  return {
+    db,
+    record,
+    conversationId: state.conversationId,
+    [Symbol.dispose]() {
+      db.close();
+    },
+  };
+}
+
+async function writeHistory(t: ReturnType<typeof terminalFixture>) {
+  using history = await historyFixture(t);
+  const { db, record } = history;
   for (let n = 0; n < 102; n++) record(`offline-${n}`, "local", null);
   record("personal", "direct", null);
   record("managed-a", "managed", "0.1");
@@ -134,8 +155,29 @@ async function writeHistory(t: ReturnType<typeof terminalFixture>) {
   expect(reconcileUsage(db, status)).toBeTrue();
   expect(reconcileUsage(db, status)).toBeTrue();
   record("managed-c", "managed", null, "learning");
-  db.close();
 }
+
+test("pre-dispatch failures leave older managed receipts eligible for refresh", async () => {
+  using t = terminalFixture();
+  using history = await historyFixture(t);
+  const { db, conversationId, record } = history;
+  const oldest = record("late-receipt", "managed", null);
+  for (let n = 0; n < 12; n++) record(`settled-${n}`, "managed", "0.01");
+  for (let n = 0; n < 101; n++) record(`failed-${n}`, "managed", null, n % 2 ? "denied" : "limit");
+  const candidates = pendingUsage(db, conversationId);
+  expect(candidates).toHaveLength(10);
+  expect(candidates[0]?.callId).toBe(oldest);
+  expect(candidates.some(({ callId }) => callId.startsWith("failed-"))).toBeFalse();
+  const { catalogue } = await readCatalogue(join(t.home, "cache"));
+  const text = await usageReport(db, conversationId, catalogue, null, AbortSignal.timeout(15000));
+  expect(text).toContain("1 pending · 101 with unknown cost");
+  expect(text).toContain("cost unknown · failed-100");
+  expect(text).not.toContain("cost pending · failed-");
+  for (let n = 0; n < 12; n++) record(`newer-${n}`, "managed", null);
+  const prioritized = pendingUsage(db, conversationId);
+  expect(prioritized[0]?.callId).toBe(oldest);
+  expect(prioritized.every(({ settled }) => !settled)).toBeTrue();
+});
 
 test("offline conversation totals cover older calls, exact settlements and separate personal-key estimates", async () => {
   using t = terminalFixture();
