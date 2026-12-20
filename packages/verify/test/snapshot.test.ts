@@ -158,6 +158,44 @@ test("independent tests take priority, with six checks at most and uncovered cha
     prepareCopies(t.workspace, [turn], "test/unrelated0.spec.js", []).skipped.join(" "),
   ).toContain("outside");
 }, 15000);
+test("large repositories verify matching tests in the edited package before unrelated imports", async () => {
+  using t = await fixture();
+  const source = "packages/agent/src/modes/plan.ts";
+  const local = "packages/agent/test/plan.test.ts";
+  t.write(source, "export const value = 1;");
+  t.write(local, check.replace("../src/index", "../src/modes/plan"));
+  t.write("packages/other/test/plan.test.ts", 'import "missing";');
+  for (let i = 0; i < 40; i++) t.write(`test/early${i}.test.ts`, 'import "missing";');
+  const turn = t.apply({ kind: "patch", edits: [{ path: source, before: "1", after: "2" }] });
+  const result = prepareCopies(t.workspace, [turn], null, []);
+  expect(result.tests).toEqual([local]);
+  expect(result.focused).toBe(true);
+  expect(result.skipped).toEqual([]);
+  expect(result.candidate.map((file) => file.path)).toEqual([local, source]);
+  expect(prepareCopies(t.workspace, [turn], selected, []).tests).toEqual([selected]);
+  const second = t.edit("1", "2");
+  const combined = prepareCopies(t.workspace, [turn, second], null, []);
+  expect(combined.tests).toEqual([local, selected]);
+  expect(combined.focused).toBe(false);
+  expect(combined.skipped.join(" ")).toContain("32 files");
+}, 15000);
+
+test("a matching filename does not hide other checks or replace import coverage", async () => {
+  using t = await fixture();
+  const turn = t.edit("1", "2");
+  const match = "src/value.test.ts";
+  t.write(match, 'import "./value";');
+  const small = prepareCopies(t.workspace, [turn], null, []);
+  expect(small.focused).toBe(false);
+  expect(small.tests.sort()).toEqual([match, selected]);
+  t.write(match, "export {};");
+  t.write(selected, "export {};");
+  for (let i = 0; i < 8; i++) t.write(`test/unrelated${i}.spec.ts`, "export {};");
+  const uncovered = prepareCopies(t.workspace, [turn], null, []);
+  expect(uncovered.focused).toBe(false);
+  expect(uncovered.skipped.join(" ")).toContain("outside");
+}, 15000);
+
 const numberPackage = {
   name: "is-number",
   version: "7.0.0",

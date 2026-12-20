@@ -28,12 +28,14 @@ export type VerificationResult = {
 };
 const timeLimit = 90_000;
 const { timeoutMs, limitBytes: maxOutputBytes } = registry.run;
+const focusedScope = "Scope · Matching tests and independent checks only.";
 
 function display(copies: Copies, ids: readonly string[]) {
   const inputs = new Set([...copies.baseline, ...copies.candidate].map((file) => file.path));
   return [
     "Verify the original and edited files in separate read-only containers.",
     "Use the same original tests and dependencies on both copies.",
+    ...(copies.focused ? [focusedScope] : []),
     ...ids.map((id) => `Turn       ${id}`),
     ...copies.changed.map((path) => `Changed    ${JSON.stringify(path)}`),
     ...copies.packages.map((pkg) => `Separate approval required for ${pkg.name}@${pkg.version}.`),
@@ -159,6 +161,7 @@ export function prepareVerification(
     const notes = [
       `Turn ${ids.join(" + ")}`,
       `Changed files · ${changed.map((path) => JSON.stringify(path)).join(", ")}`,
+      ...(copies.focused ? [focusedScope] : []),
     ];
     const save = (verdict: Verdict, reason: string, failures: Failure[]) => {
       const lines = [
