@@ -1,5 +1,5 @@
 import { generationStatusSchema, type Usage, usageSchema } from "@repo/contracts/generations";
-import { operationKeySchema } from "@repo/contracts/operations";
+import { type OperationStatus, operationKeySchema } from "@repo/contracts/operations";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { type Attempt, active, finishAttempt, owned, type Transaction } from "./attempts.ts";
@@ -25,6 +25,20 @@ const chargeSchema = z.strictObject({
 });
 type Charge = Pick<z.infer<typeof chargeSchema>, "source" | "chargeId" | "provider" | "usage">;
 
+const recoverySchema = z.strictObject({
+  id: z.uuid(),
+  attempt: z.int().positive(),
+  modelId: generationStatusSchema.shape.modelId,
+  provider: identifier,
+  generationId: identifier,
+  usage: usageSchema,
+});
+
+export const generationTiming = {
+  status: sql<OperationStatus>`CASE WHEN ${operations.status}='running' AND ${attempts.leaseUntil}<=clock_timestamp() THEN 'uncertain' ELSE ${operations.status} END`,
+  createdAt: sql`floor(extract(epoch from ${operations.createdAt})*1000)`.mapWith(Number),
+};
+
 const duplicateId = z.object({
   cause: z.object({
     code: z.literal("23505"),
@@ -48,25 +62,37 @@ async function updateGeneration(
   }
 }
 
-function billingDetails(tx: Transaction) {
-  return tx
+function billingDetails(db: AccountDatabase | Transaction) {
+  return db
     .select({
       operationId: operations.id,
       attempt: operations.attempt,
+      modelId: generations.modelId,
+      provider: generations.provider,
+      ...generationTiming,
       generationId: generations.generationId,
       usage: generations.usage,
       chargedUsd: generations.chargedUsd,
     })
     .from(operations)
-    .innerJoin(generations, eq(generations.operationId, operations.id));
+    .innerJoin(generations, eq(generations.operationId, operations.id))
+    .innerJoin(
+      attempts,
+      and(eq(attempts.operationId, operations.id), eq(attempts.attempt, operations.attempt)),
+    );
+}
+
+export async function getReceiptTarget(db: AccountDatabase, operationId: string) {
+  const [row] = await billingDetails(db).where(
+    and(eq(operations.id, z.uuid().parse(operationId)), eq(operations.kind, "model-call")),
+  );
+  if (!row) return null;
+  const { operationId: id, usage: _usage, ...target } = row;
+  return { id, ...target };
 }
 
 async function currentGeneration(tx: Transaction, lease: Attempt) {
   const [row] = await billingDetails(tx)
-    .innerJoin(
-      attempts,
-      and(eq(attempts.operationId, operations.id), eq(attempts.attempt, operations.attempt)),
-    )
     .where(
       and(
         owned(lease),
@@ -163,6 +189,72 @@ export async function settleCharge(db: AccountDatabase, input: z.infer<typeof ch
     if (!row) return "not-found";
     return applyCharge(tx, row, { ...receipt, reconciled: true });
   });
+}
+
+async function replayReceipt(
+  tx: Transaction,
+  receipt: z.infer<typeof recoverySchema>,
+): Promise<"duplicate" | "conflict"> {
+  const [match] = await tx
+    .select({ id: charges.operationId })
+    .from(charges)
+    .where(
+      and(
+        eq(charges.operationId, receipt.id),
+        eq(charges.attempt, receipt.attempt),
+        eq(charges.source, "gateway"),
+        eq(charges.chargeId, receipt.generationId),
+        eq(charges.provider, receipt.provider),
+        eq(charges.usage, receipt.usage),
+      ),
+    );
+  return match ? "duplicate" : "conflict";
+}
+
+export async function recoverReceipt(
+  db: AccountDatabase,
+  input: z.input<typeof recoverySchema>,
+): Promise<"settled" | "duplicate" | "conflict" | "not-found"> {
+  const receipt = recoverySchema.parse(input);
+  const { id, provider, generationId, usage } = receipt;
+  if (usage.costUsd === null) return "conflict";
+  try {
+    return await db.transaction(async (tx) => {
+      const [owner] = await tx
+        .select({ userId: operations.userId })
+        .from(operations)
+        .where(and(eq(operations.id, id), eq(operations.kind, "model-call")));
+      if (!owner || !(await lockOwner(tx, owner.userId))) return "not-found";
+      const [row] = await billingDetails(tx)
+        .where(and(owned({ id, userId: owner.userId }), eq(operations.kind, "model-call")))
+        .for("update");
+      if (!row) return "not-found";
+      if (
+        row.attempt !== receipt.attempt ||
+        row.provider !== provider ||
+        row.modelId !== receipt.modelId ||
+        row.status === "running" ||
+        row.status === "claimed"
+      )
+        return "conflict";
+      if (row.generationId === generationId && row.chargedUsd !== null)
+        return replayReceipt(tx, receipt);
+      if (row.generationId !== null || row.chargedUsd !== null) return "conflict";
+      const result = await applyCharge(tx, row, {
+        source: "gateway",
+        chargeId: generationId,
+        provider,
+        usage,
+        reconciled: true,
+      });
+      if (result !== "settled") return "conflict";
+      await tx.update(generations).set({ generationId }).where(eq(generations.operationId, id));
+      return "settled";
+    });
+  } catch (error) {
+    if (duplicateId.safeParse(error).success) return "conflict";
+    throw error;
+  }
 }
 
 export async function finishGeneration(

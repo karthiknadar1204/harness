@@ -14,8 +14,15 @@ import type { AccountDatabase } from "./client.ts";
 import { lookupOperation, reserveOperation } from "./operations.ts";
 import { operationAttempts as attempts, operations } from "./schema/operations.ts";
 import { generations } from "./schema/usage.ts";
+import { generationTiming } from "./settlement.ts";
 
-export { captureGeneration, finishGeneration, settleCharge } from "./settlement.ts";
+export {
+  captureGeneration,
+  finishGeneration,
+  getReceiptTarget,
+  recoverReceipt,
+  settleCharge,
+} from "./settlement.ts";
 
 const dollars = usageSchema.shape.costUsd.unwrap();
 const reservationSchema = z.strictObject({
@@ -49,11 +56,10 @@ export function generationStatuses(db: AccountDatabase | Transaction) {
       callId: operations.key,
       modelId: generations.modelId,
       provider: generations.provider,
-      status: sql`CASE WHEN ${operations.status}='running' AND ${attempts.leaseUntil}<=clock_timestamp() THEN 'uncertain' ELSE ${operations.status} END`,
+      ...generationTiming,
       purpose: generations.purpose,
       generationId: generations.generationId,
       usage: generations.usage,
-      createdAt: sql`floor(extract(epoch from ${operations.createdAt})*1000)`.mapWith(Number),
       updatedAt: sql`floor(extract(epoch from ${generations.updatedAt})*1000)`.mapWith(Number),
     })
     .from(operations)

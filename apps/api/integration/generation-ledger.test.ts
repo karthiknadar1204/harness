@@ -5,7 +5,9 @@ import {
   finishGeneration,
   getGeneration,
   getGenerationDigest,
+  getReceiptTarget,
   listUsage,
+  recoverReceipt,
   reserveGeneration,
   settleCharge,
 } from "@repo/account-db/usage";
@@ -184,6 +186,140 @@ test("unknown usage stays reserved until confirmed and distinct charges remain b
     "not-found",
   );
   expect(await settleCharge(db, { ...receipt, callId: next.request.callId })).toBe("conflict");
+});
+
+function receiptFor({ attempt, status }: Awaited<ReturnType<typeof create>>, generationId: string) {
+  return {
+    id: attempt.id,
+    attempt: attempt.attempt,
+    modelId: status.modelId,
+    provider: status.provider,
+    generationId,
+    usage,
+  };
+}
+
+const interrupted = {
+  status: "uncertain",
+  provider: "openai",
+  generationId: null,
+  usage: null,
+} as const;
+
+test("a lost receipt settles once without replaying or completing the interrupted call", async () => {
+  const input = request(await account("recovery"), "lost-receipt");
+  const call = await create(input);
+  const receipt = receiptFor(call, "gen_recovered");
+  expect(await recoverReceipt(db, receipt)).toBe("conflict");
+  expect(await finishGeneration(db, call.attempt, interrupted)).toBe(true);
+  expect(await getReceiptTarget(db, receipt.id)).toEqual({
+    id: receipt.id,
+    attempt: receipt.attempt,
+    modelId: receipt.modelId,
+    provider: receipt.provider,
+    createdAt: call.status.createdAt,
+    generationId: null,
+    status: "uncertain",
+    chargedUsd: null,
+  });
+  const results = await Promise.all([recoverReceipt(db, receipt), recoverReceipt(db, receipt)]);
+  expect(results.sort()).toEqual(["duplicate", "settled"]);
+  expect(await reserveGeneration(db, input)).toMatchObject({
+    kind: "replay",
+    status: { status: "uncertain", generationId: receipt.generationId, usage },
+  });
+  expect(await recoverReceipt(db, { ...receipt, generationId: "gen_second" })).toBe("conflict");
+  expect(await recoverReceipt(db, { ...receipt, usage: { ...usage, inputTokens: 50 } })).toBe(
+    "conflict",
+  );
+  const charges = await db.$client.query(
+    "SELECT charge_id, source, reconciled, amount_usd FROM generation_charges WHERE operation_id=$1",
+    [receipt.id],
+  );
+  expect(charges.rows).toEqual([
+    {
+      charge_id: receipt.generationId,
+      source: "gateway",
+      reconciled: true,
+      amount_usd: usage.costUsd,
+    },
+  ]);
+});
+
+test("recovery checks the expired attempt, provider, model and confirmed amount", async () => {
+  const call = await create(request(await account("recovery-expired"), "orphan"));
+  const receipt = receiptFor(call, "gen_expired");
+  await db.$client.query(
+    "UPDATE operation_attempts SET lease_until=clock_timestamp() WHERE operation_id=$1",
+    [receipt.id],
+  );
+  const absent = crypto.randomUUID();
+  expect(await getReceiptTarget(db, absent)).toBeNull();
+  expect(await recoverReceipt(db, { ...receipt, id: absent })).toBe("not-found");
+  for (const change of [
+    { attempt: receipt.attempt + 1 },
+    { provider: "azure" },
+    { modelId: "openai/different" },
+    { usage: pending },
+  ]) {
+    expect(await recoverReceipt(db, { ...receipt, ...change })).toBe("conflict");
+  }
+  await expect(
+    recoverReceipt(db, { ...receipt, usage: { ...usage, costUsd: "-1" } }),
+  ).rejects.toThrow();
+  expect(await getReceiptTarget(db, receipt.id)).toMatchObject({
+    generationId: null,
+    chargedUsd: null,
+    status: "uncertain",
+  });
+  expect(await recoverReceipt(db, receipt)).toBe("settled");
+  expect(await getReceiptTarget(db, receipt.id)).toMatchObject({
+    generationId: receipt.generationId,
+    chargedUsd: usage.costUsd,
+    status: "uncertain",
+  });
+});
+
+test("recovery cannot move another owner's ID or charge or overwrite an existing one", async () => {
+  const first = await create(request(await account("recorded"), "same"));
+  const second = await create(request(await account("missing"), "same"));
+  const receipt = receiptFor(second, "gen_captured");
+  expect(
+    await finishGeneration(db, first.attempt, { ...interrupted, generationId: "gen_captured" }),
+  ).toBe(true);
+  expect(await finishGeneration(db, second.attempt, interrupted)).toBe(true);
+  expect(await recoverReceipt(db, receiptFor(first, "gen_other"))).toBe("conflict");
+  expect(await recoverReceipt(db, receipt)).toBe("conflict");
+  expect(
+    await settleCharge(db, {
+      userId: first.attempt.userId,
+      callId: first.status.callId,
+      source: "gateway",
+      provider: first.status.provider,
+      chargeId: "gen_charge",
+      usage,
+    }),
+  ).toBe("settled");
+  expect(await recoverReceipt(db, receiptFor(second, "gen_charge"))).toBe("conflict");
+  expect(await getReceiptTarget(db, receipt.id)).toMatchObject({
+    generationId: null,
+    chargedUsd: null,
+  });
+  expect(
+    await settleCharge(db, {
+      userId: second.attempt.userId,
+      callId: second.status.callId,
+      source: "gateway",
+      provider: second.status.provider,
+      chargeId: "gen_other",
+      usage,
+    }),
+  ).toBe("settled");
+  expect(await recoverReceipt(db, receiptFor(second, "gen_extra2"))).toBe("conflict");
+  expect(await getReceiptTarget(db, receipt.id)).toMatchObject({
+    generationId: null,
+    chargedUsd: usage.costUsd,
+  });
 });
 
 test("an expired lease or interrupted stream cannot trigger another dispatch", async () => {
