@@ -122,7 +122,9 @@ async function checkContext(terminal: Terminal) {
   for (const path of ["src/money.js", "src/cart.js", "test/money.test.js"])
     expect(answer).toContain(`${path}:`);
   expect(await submit("ask-1", question)).toBe(answer);
-  expect(await submit("inspect-1", "/context")).toContain("estimated input tokens");
+  const context = await submit("inspect-1", "/context");
+  expect(context).toMatch(/Estimated input [1-9]\d*\/[1-9]\d* tokens incl\. schema [1-9]\d*/);
+  expect(context).toMatch(/Provider reported [1-9]\d* input · [1-9]\d* output/);
   expect(await submit("mode-1", "/mode plan")).toContain("Plan");
   await Bun.sleep(80000);
   const plan = await submit(
