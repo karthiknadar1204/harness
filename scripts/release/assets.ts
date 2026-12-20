@@ -16,7 +16,7 @@ export async function pack(platform: Target, directory: string) {
   const path = join(output, assetName(platform));
   const temp = `${path}.${crypto.randomUUID()}`;
   try {
-    await $`tar -czf ${temp} -C ${directory} harness`.env({
+    await $`tar --no-xattrs -czf ${temp} -C ${directory} harness`.env({
       ...process.env,
       COPYFILE_DISABLE: "1",
     });
