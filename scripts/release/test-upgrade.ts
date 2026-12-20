@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { version } from "../../apps/cli/package.json";
+import { opened } from "../../tests/e2e/recovery/opened.ts";
 
 const [previous, current, extra] = process.argv.slice(2);
 if (!previous || !current || extra !== undefined || !isAbsolute(previous) || !isAbsolute(current))
@@ -58,19 +59,6 @@ function snapshot(path: string, schema: number) {
     operations: db.query("SELECT * FROM operations ORDER BY id").all(),
     conversations: db.query("SELECT * FROM conversation_states ORDER BY conversation_id").all(),
   };
-}
-
-function opened(pid: number, path: string) {
-  if (process.platform === "darwin")
-    return Bun.spawnSync(["/usr/sbin/lsof", "-nP", "-t", "-a", "-p", String(pid), path], {
-      timeout: 2000,
-    }).success;
-  const files = `/proc/${pid}/fd`;
-  const journal = statSync(path);
-  return readdirSync(files).some((fd) => {
-    const info = statSync(join(files, fd), { throwIfNoEntry: false });
-    return info?.dev === journal.dev && info.ino === journal.ino;
-  });
 }
 
 async function interrupt(path: string, cli: ReturnType<typeof installation>) {
