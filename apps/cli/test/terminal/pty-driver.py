@@ -31,8 +31,8 @@ def drive(actions):
             return bool(chunk)
         return False
 
-    def wait_for(text, start):
-        deadline = time.monotonic() + 3
+    def wait_for(text, start, timeout):
+        deadline = time.monotonic() + timeout
         while text.encode() not in re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output[start:]):
             if not receive(0.05) and child.poll() is not None and not receive(0):
                 raise RuntimeError(f"CLI stopped before displaying {text!r}")
@@ -43,7 +43,7 @@ def drive(actions):
         start = 0
         for action in actions:
             if "expect" in action:
-                wait_for(action["expect"], start)
+                wait_for(action["expect"], start, action.get("timeout", 3))
                 continue
             start = len(output)
             if "send" in action:

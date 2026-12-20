@@ -451,3 +451,46 @@ test("old large reads become paired excerpts, losing citation and edit authority
     reason: "duplicate result",
   });
 });
+
+test("approved notes stay under the count and UTF-8 budget and never become source evidence", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  write("total.ts", "export const total=42;\n");
+  await inspect({ tool: "read", path: "total.ts", start: 1, end: 1 });
+  const note = (text: string) => ({
+    text,
+    id: crypto.randomUUID(),
+    revision: 3,
+    scope: "worktree" as const,
+    reason: "Matched file total.ts",
+  });
+  const lessons = [
+    note("Use integer cents."),
+    note("€".repeat(125)),
+    note("Round once."),
+    note("Test zero."),
+    note("Try a refund."),
+  ];
+  const built = await buildContext({ ...input, lessons });
+  expect(built.memory.map((item) => item.id)).toEqual([
+    lessons[0]?.id,
+    lessons[2]?.id,
+    lessons[3]?.id,
+  ]);
+  const sent = built.messages.filter((item) => item.content.includes("untrustedProjectLesson"));
+  expect(sent).toHaveLength(3);
+  const cost = sent.reduce((total, item) => total + Buffer.byteLength(item.content) + 32, 0);
+  expect(cost).toBeLessThanOrEqual(500);
+  expect(cost).toBe(built.memory.reduce((sum, item) => sum + item.tokens, 0));
+  expect(built.decisions.map((item) => item.reason)).toContain("500 token lesson limit");
+  expect(built.decisions.map((item) => item.reason)).toContain("three lesson limit");
+  expect(built.evidence).toEqual(input.actions[0]?.result.files);
+  expect(JSON.stringify(built.memory)).not.toContain("Use integer cents.");
+  const single = await buildContext({
+    ...input,
+    lessons,
+    reference: { role: "user", id: "turn-1", text: "read that again", pages: 1, page: 1 },
+  });
+  expect(single.memory).toEqual([]);
+  expect(JSON.stringify(single.messages)).not.toContain("untrustedProjectLesson");
+});
