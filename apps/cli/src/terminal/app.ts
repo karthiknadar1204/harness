@@ -16,6 +16,7 @@ import { memoryRequest } from "../commands/memory.ts";
 import { isNavigation } from "../commands/navigation.ts";
 import { type Controller, ConversationChanged } from "../commands/registry.ts";
 import { historyAction, historyQuery } from "../commands/resume.ts";
+import { isShareCommand } from "../commands/share-history.ts";
 import { toolName } from "../commands/tools.ts";
 import { generationError, modeLabel, renderResult } from "../render/command.ts";
 import { diagnostic } from "../render.ts";
@@ -330,6 +331,11 @@ export async function runTerminal(controller: Controller, initial: CommandState,
 
   async function manageHistory(input: string, signal: AbortSignal) {
     try {
+      if (isShareCommand(input)) {
+        const text = await controller.share(input, state, signal, { review, progress });
+        if (!closing) append(safeText(text));
+        return;
+      }
       await controller.verifySession();
       if (closing || signal.aborted) return;
       if (isNavigation(input) || historyQuery(input)) {
@@ -377,7 +383,12 @@ export async function runTerminal(controller: Controller, initial: CommandState,
         tui.requestRender();
         return;
       }
-      if (isNavigation(input) || historyAction(input) || historyQuery(input)) {
+      if (
+        isNavigation(input) ||
+        historyAction(input) ||
+        historyQuery(input) ||
+        isShareCommand(input)
+      ) {
         const abort = new AbortController();
         progress(isNavigation(input) ? "Searching project" : "Loading conversation history");
         return track(abort, manageHistory(input, abort.signal));

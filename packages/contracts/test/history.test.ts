@@ -44,6 +44,11 @@ test("sensitive, hidden and patch content cannot bypass the same upload checks f
     "vck_abcdefghijklmnop",
     "-----BEGIN PRIVATE KEY-----\nprivate",
     "See /Users/dev/notes",
+    "gcc -I/Users/dev/include",
+    "--prefix/opt/private",
+    "[internal](/tmp/report)",
+    "**/Users/dev/work**",
+    "_/etc/config_",
     "at (/tmp/notes:8)",
     "C:\\Users\\test\\project",
     "\\\\host\\share",
@@ -64,6 +69,8 @@ test("sensitive, hidden and patch content cannot bypass the same upload checks f
     expect(safe).toContain("[REDACTED]");
     expect(upload(safe).success).toBe(true);
   }
+  const link = "[read more](https://example.org/public)";
+  expect(redactHistoryText(link)).toBe(link);
   expect(redactHistoryText("before\npassword=hidden\nafter")).toBe("before\n[REDACTED]\nafter");
 });
 

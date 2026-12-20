@@ -19,6 +19,7 @@ export type Review =
         | "install"
         | "delete"
         | "export"
+        | "share-history"
         | "commit"
         | "push"
         | "pr"

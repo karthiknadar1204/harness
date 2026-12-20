@@ -10,9 +10,9 @@ export const historyRevisionSchema = z.int().positive().max(2147483647);
 
 const hidden = /[\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n\t]/u;
 const absolutePath =
-  /(?:^|[\s"'`(=:[<>,])(?:\/[^\s/]|\/{2,}[^/\s]|[a-z]:[\\/]|\\\\[^\s\\]|~\/)|file:\/\//iu;
+  /(?:^|[\s"'`(=:[<>,*_|~{]|(?:^|\s)-{1,2}[a-z]+)(?:\/[^\s/]|[a-z]:[\\/]|\\\\[^\s\\]|~\/)|(?:^|[\s"'`(=[<>,*_|~{])\/{2,}[^/\s]|file:\/\//iu;
 const privateBlock =
-  /^(?:\s*(?:diff --git |@@ [-+]|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null)|```(?:diff|patch)\b|\*\*\* Begin Patch|<(?:tool_result|tool_call|system|review_packet)\b))/imu;
+  /^(?:[ \t]*(?:diff --git |@@ [-+]|--- (?:a\/|\/dev\/null)|\+\+\+ (?:b\/|\/dev\/null)|```(?:diff|patch)\b|\*\*\* Begin Patch|<(?:tool_result|tool_call|system|review_packet)\b))/imu;
 
 export function redactHistoryText(text: string) {
   if (privateBlock.test(text)) return "[REDACTED]";

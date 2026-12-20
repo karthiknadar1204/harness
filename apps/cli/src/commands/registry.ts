@@ -44,6 +44,7 @@ import { memoryCommand, memoryRequest } from "./memory.ts";
 import { navigation } from "./navigation.ts";
 import { type ProviderChoice, resolveProvider } from "./provider.ts";
 import { historyAction, historyQuery, sessionCommands } from "./resume.ts";
+import { isShareCommand, shareHistory } from "./share-history.ts";
 import { localTools, toolName } from "./tools.ts";
 import { usageReport } from "./usage.ts";
 
@@ -116,6 +117,11 @@ export async function openController({
       }
     : null;
   function execute(input: string, key: OperationKey, expected: CommandState | null) {
+    if (isShareCommand(input))
+      return {
+        state: expected ?? readCommandState(db),
+        events: failedCommand(key, "Use /share-history in the interactive terminal. Nothing sent."),
+      };
     if (memoryRequest.test(input.trim())) {
       sessions.trust();
       const state = expected ?? readCommandState(db);
@@ -252,6 +258,18 @@ export async function openController({
   return {
     execute,
     sessions,
+    async share(
+      input: string,
+      state: CommandState,
+      signal: AbortSignal,
+      io: Pick<Interaction, "review" | "progress">,
+    ) {
+      return shareHistory(
+        { db, root, state, profile, signal, trust: sessions.trust, session: await activeSession() },
+        input,
+        io,
+      );
+    },
     async assess(input: string, key: OperationKey, state: CommandState, signal: AbortSignal) {
       await this.verifySession();
       return assess({

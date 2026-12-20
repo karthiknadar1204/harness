@@ -2,6 +2,7 @@ import type { UsageFilter } from "@repo/contracts/usage";
 import { managedProvider } from "@repo/models/provider";
 import { accountOrigin, currentAccount, managedCatalogue, managedUsage } from "./api.ts";
 import { credentials } from "./credentials.ts";
+import { historyClient } from "./history.ts";
 import { preferenceClient } from "./preferences.ts";
 
 export function profileSession(profile: string) {
@@ -17,6 +18,8 @@ export function profileSession(profile: string) {
         account,
         error: null,
         provider: managedProvider(origin, token),
+        history: historyClient(origin, token, account.id),
+        isCurrent: async () => (await store.read()) === token,
         models: () => managedCatalogue(origin, token),
         usage: (filter: UsageFilter, signal: AbortSignal) =>
           managedUsage(origin, token, filter, signal),

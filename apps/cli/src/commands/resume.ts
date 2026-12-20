@@ -121,6 +121,7 @@ function query(db: Database, state: CommandState, input: string) {
 }
 
 function summary(action: Review) {
+  if (action.tool === "share-history") return "Private history upload.";
   if (action.tool === "create") return JSON.stringify(action.path);
   if (action.tool === "run") return [action.command, ...action.args].join(" ");
   if (action.tool === "patch")
@@ -236,6 +237,7 @@ export function sessionCommands(
           : []),
         "Remove messages, logs, usage and undo history, including references in forks.",
         "Existing exports and workspace files remain. Request IDs stay retired.",
+        "Pending uploads are removed. Delete any cloud copy separately in Account history.",
         "This deletion cannot be undone.",
       ],
     } as const;
