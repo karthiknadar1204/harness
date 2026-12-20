@@ -119,6 +119,9 @@ jobs:
           APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
           APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
         run: bash scripts/release/notarize.sh "$RUNNER_TEMP/harness"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
       - name: Test signed binary and replace the candidate archive
         run: |
           python3 -I -X utf8 apps/cli/test/install/smoke.py "$RUNNER_TEMP/harness" "${GITHUB_REF_NAME#v}"

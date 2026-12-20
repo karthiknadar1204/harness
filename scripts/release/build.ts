@@ -14,6 +14,11 @@ for (const platform of platforms) {
   try {
     const binary = join(directory, "harness");
     await compile(platform, binary);
+    if (process.platform === "darwin" && platform.startsWith("darwin-")) {
+      const entitlements = join(import.meta.dir, "entitlements.plist");
+      await $`codesign --force --sign - --options runtime --identifier com.karthiknadar1204.harness --entitlements ${entitlements} ${binary}`;
+      await $`codesign --verify --strict ${binary}`;
+    }
     if (host === platform && (await $`${binary} --version`.text()) !== `harness ${version}\n`)
       throw new Error("The compiled version does not match the package.");
     await pack(platform, directory);

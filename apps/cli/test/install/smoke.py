@@ -168,7 +168,7 @@ def smoke(home, source, version, origin):
     else:
         require("Not signed in" in signed_out, "Unexpected account state")
         require(
-            login.strip()
+            login.strip().split("\n")[-1]
             in {
                 "Error: Cannot reach the Harness account service. Check HARNESS_URL and your connection.",
                 "Error: The Harness account service timed out.",
