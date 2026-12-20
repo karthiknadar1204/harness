@@ -23,6 +23,18 @@ function symbol(site: SymbolSite) {
   return site.importedName ?? site.name;
 }
 
+function resolveImport(paths: Set<string>, specifier: string) {
+  if (paths.has(specifier)) return specifier;
+  const stem = specifier.replace(/\.(?:[cm]?[jt]s|[jt]sx)$/i, "");
+  for (const base of [stem, `${stem}/index`]) {
+    for (const extension of ["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"]) {
+      const path = `${base}.${extension}`;
+      if (paths.has(path)) return path;
+    }
+  }
+  return null;
+}
+
 function siteWeight(site: SymbolSite) {
   if (site.kind === "definition") return 3;
   return site.kind === "call" ? 2 : 1;
@@ -54,9 +66,12 @@ export function rankFiles(files: IndexedSource[], scope: TaskScope): Candidate[]
   const parts = new Set(scope.terms.flatMap(words));
   const mentioned = new Set(scope.mentioned);
   const changed = new Set(scope.changed);
-  const weights = new Map<string, number>();
+  const paths = new Set(files.map(({ path }) => path));
+  const dependencies = new Map<string, number>();
+  const declarations = new Map<string, number>();
   const frequency = new Map<string, number>();
   for (const file of files) {
+    const focus = mentioned.has(file.path) ? 3 : changed.has(file.path) ? 1 : 0;
     const directCaller = file.sites.some(
       (site) => site.kind === "call" && terms.has(symbol(site).toLowerCase()),
     );
@@ -64,15 +79,16 @@ export function rankFiles(files: IndexedSource[], scope: TaskScope): Candidate[]
     for (const site of file.sites) {
       const name = symbol(site);
       names.add(name);
-      if (name.length < 3 || site.kind === "reference") continue;
-      const weight = mentioned.has(file.path)
-        ? 3
-        : directCaller && site.kind === "definition"
-          ? 2
-          : changed.has(file.path)
-            ? 1
-            : 0;
-      if (weight > (weights.get(name) ?? 0)) weights.set(name, weight);
+      if (focus && site.kind === "call" && site.importedFrom) {
+        const path = resolveImport(paths, site.importedFrom);
+        if (path) {
+          const key = `${path}:${name}`;
+          dependencies.set(key, Math.max(focus, dependencies.get(key) ?? 0));
+        }
+      }
+      if (name.length < 3 || site.kind !== "definition") continue;
+      const weight = Math.max(focus, directCaller ? 2 : 0);
+      if (weight > (declarations.get(name) ?? 0)) declarations.set(name, weight);
     }
     for (const name of names) frequency.set(name, (frequency.get(name) ?? 0) + 1);
   }
@@ -91,10 +107,14 @@ export function rankFiles(files: IndexedSource[], scope: TaskScope): Candidate[]
       const name = symbol(site);
       const exact = terms.has(name.toLowerCase()) || terms.has(site.name.toLowerCase());
       const overlap = exact ? 0 : words(name).filter((word) => parts.has(word)).length;
-      const weight = weights.get(name);
+      const weight = declarations.get(name);
       const count = frequency.get(name) ?? 0;
       const relation =
-        weight && count > 1 && site.kind !== "definition" ? weight / Math.sqrt(count) : 0;
+        site.kind === "definition"
+          ? (dependencies.get(`${path}:${name}`) ?? 0)
+          : weight && count > 1
+            ? weight / Math.sqrt(count)
+            : 0;
       if (!exact && !overlap && !relation) continue;
       const score = (exact ? 60 : Math.min(3, overlap) * 8) + 10 * relation + siteWeight(site) * 2;
       if (score <= best) continue;

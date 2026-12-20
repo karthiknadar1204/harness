@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { filterSecrets } from "@repo/policy";
 import ts from "typescript-engine";
 
@@ -7,11 +8,13 @@ export type SymbolSite = {
   column: number;
   kind: "definition" | "call" | "reference";
   importedName?: string;
+  importedFrom?: string;
 };
 
 type Identifier = ts.Identifier | ts.PrivateIdentifier;
 type Alias = {
   imported: string;
+  path: string | null;
   shadows: WeakSet<ts.Node>;
   calls: Map<Identifier, SymbolSite>;
 };
@@ -32,15 +35,20 @@ function imports(source: ts.SourceFile) {
     if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) continue;
     const bindings = statement.importClause?.namedBindings;
     if (!bindings || !ts.isNamedImports(bindings)) continue;
+    const specifier = statement.moduleSpecifier;
+    const path =
+      ts.isStringLiteral(specifier) && /^\.{1,2}\//.test(specifier.text)
+        ? posix.join(posix.dirname(source.fileName), specifier.text)
+        : null;
     for (const { name, propertyName, isTypeOnly } of bindings.elements) {
-      if (isTypeOnly || !propertyName || !ts.isIdentifier(propertyName)) continue;
-      if (allowed(propertyName.text)) {
-        aliases.set(name.text, {
-          imported: propertyName.text,
-          shadows: new WeakSet(),
-          calls: new Map(),
-        });
-      }
+      const imported = propertyName ?? name;
+      if (isTypeOnly || !ts.isIdentifier(imported) || !allowed(imported.text)) continue;
+      aliases.set(name.text, {
+        imported: imported.text,
+        path,
+        shadows: new WeakSet(),
+        calls: new Map(),
+      });
     }
   }
   return aliases;
@@ -152,7 +160,9 @@ function collect(source: ts.SourceFile) {
     for (const [node, site] of alias.calls) {
       let scope: ts.Node | undefined = node.parent;
       while (scope && !alias.shadows.has(scope)) scope = scope.parent;
-      if (!scope) site.importedName = alias.imported;
+      if (scope) continue;
+      if (alias.imported !== site.name) site.importedName = alias.imported;
+      if (alias.path) site.importedFrom = alias.path;
     }
   }
   return { sites, partial };

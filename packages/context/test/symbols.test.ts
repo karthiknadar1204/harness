@@ -16,7 +16,14 @@ test("TypeScript sites preserve the original identifier, one-based coordinates a
     { name: "total", kind: "definition", line: 2, column: 17 },
     { name: "cart", kind: "definition", line: 2, column: 23 },
     { name: "Cart", kind: "reference", line: 2, column: 29 },
-    { name: "pay", kind: "call", line: 3, column: 10, importedName: "charge" },
+    {
+      name: "pay",
+      kind: "call",
+      line: 3,
+      column: 10,
+      importedName: "charge",
+      importedFrom: "billing/shop",
+    },
     { name: "cart", kind: "reference", line: 3, column: 14 },
     { name: "price", kind: "call", line: 3, column: 19 },
   ]);
