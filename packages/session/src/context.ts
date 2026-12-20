@@ -67,7 +67,7 @@ export function parseResult(row: Saved) {
 }
 export function beginContext(
   db: Database,
-  input: TurnInput & { cwd: string; localWindow?: number | null },
+  input: TurnInput & { cwd: string; localWindow?: number | null; skillDigest?: string },
 ) {
   const {
     key,
@@ -85,6 +85,7 @@ export function beginContext(
     mode,
     cwd: input.cwd,
     ...(input.localWindow ? { localWindow: input.localWindow } : {}),
+    ...(input.skillDigest ? { skillDigest: input.skillDigest } : {}),
   });
   return immediate(db, () => {
     requireScope(db, "project");
@@ -164,13 +165,13 @@ function completion(
   event: Extract<ContextResult["events"][number], { type: "finish" | "error" }>,
 ) {
   if (event.type === "finish") return { status: "succeeded", resultId: event.callId } as const;
-  if (event.code === "cancelled") return { status: "cancelled" } as const;
   const pending = db
     .query(
       "SELECT 1 FROM generations g JOIN operations step ON step.id=g.step_operation WHERE g.turn_operation=? AND step.status='uncertain'",
     )
     .get(turn.id);
-  return pending ? ({ status: "uncertain" } as const) : ({ status: "failed" } as const);
+  if (pending) return { status: "uncertain" } as const;
+  return { status: event.code === "cancelled" ? "cancelled" : "failed" } as const;
 }
 
 export function finishContext(db: Database, turn: Attempt, result: ContextResult) {

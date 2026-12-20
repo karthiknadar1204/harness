@@ -33,7 +33,7 @@ export function recoverExpired(db: Database) {
   return immediate(db, () => markExpired(db));
 }
 
-function hasPendingSteps(db: Database, id: string) {
+export function hasPendingSteps(db: Database, id: string) {
   return Boolean(
     db
       .query(`

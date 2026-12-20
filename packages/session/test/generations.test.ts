@@ -20,8 +20,11 @@ import {
   readCommandState,
   readGeneration,
   readProposal,
+  reconcileUsage,
   recordContextStep,
   resumeConversation,
+  suspendGeneration,
+  unfinishedOperations,
 } from "../src/index.ts";
 
 async function fixture() {
@@ -243,6 +246,76 @@ test("context steps share one parent, replay one verified answer and keep provid
   expect(lastContext(db, branch.conversationId)).toBeNull();
   expect(resumeConversation(reopened, input.state.conversationId, branch)).toEqual(input.state);
   expect(beginContext(reopened, { ...context, state: nextConversation(db) }).kind).toBe("replay");
+});
+
+test("a disconnected investigation reconciles both child receipts independently after restart", async () => {
+  using f = await fixture();
+  const { db, input } = f;
+  const request = generationRequestSchema.parse({
+    ...input.request,
+    modelId: "openai/gpt-5-mini",
+    purpose: "context",
+  });
+  const context = {
+    ...input,
+    prompt: "/delegate total.ts Explain the total | price.ts Explain cents",
+    connection: "managed" as const,
+    destination: "https://harness.example",
+    modelId: request.modelId,
+    cwd: "",
+  };
+  const { conversationId } = context.state;
+  const run = beginContext(db, context);
+  if (run.kind !== "created") throw new Error(run.kind);
+  const calls = [1, 2].map((position) => {
+    const callId = operationKeySchema.parse(`investigation-${position}`);
+    const step = beginGeneration(db, {
+      ...context,
+      key: callId,
+      request: { ...request, callId },
+      parent: { turn: run.turn, position },
+    });
+    if (step.kind !== "created") throw new Error(step.kind);
+    appendGeneration(db, step.lease, { type: "start", seq: 1, callId });
+    return step.lease;
+  });
+  for (const lease of calls) suspendGeneration(db, lease);
+  finishContext(db, run.turn, {
+    reason: "cancelled",
+    files: [],
+    events: [
+      { type: "start", callId: context.key, seq: 1 },
+      { type: "error", callId: context.key, seq: 2, code: "cancelled" },
+    ],
+  });
+  using reopened = await openJournal(f.options);
+  const pending = () => unfinishedOperations(reopened, conversationId);
+  const followup = { ...context, key: operationKeySchema.parse("followup") };
+  expect(beginContext(reopened, context)).toMatchObject({
+    kind: "replay",
+    result: { reason: "cancelled" },
+  });
+  expect(beginContext(reopened, followup).kind).toBe("busy");
+  expect(pending()).toHaveLength(3);
+  const [first, second] = calls;
+  if (!first || !second) throw new Error("Missing child call.");
+  const settle = (callId: typeof input.key, status: "cancelled" | "succeeded") => {
+    const generation = readGeneration(reopened, callId);
+    if (!generation) throw new Error("Missing receipt.");
+    const { connection, ...receipt } = generation.receipt;
+    expect(connection).toBe("managed");
+    return reconcileUsage(reopened, { ...receipt, status });
+  };
+  expect(settle(second.callId, "succeeded")).toBeTrue();
+  expect(settle(second.callId, "succeeded")).toBeTrue();
+  expect(readGeneration(reopened, second.callId)?.status).toBe("succeeded");
+  expect(readGeneration(reopened, first.callId)?.status).toBe("uncertain");
+  expect(pending()).toHaveLength(2);
+  expect(beginContext(reopened, followup).kind).toBe("busy");
+  expect(settle(first.callId, "cancelled")).toBeTrue();
+  expect(pending()).toEqual([]);
+  expect(listUsage(reopened, conversationId)).toHaveLength(2);
+  expect(beginContext(db, followup).kind).toBe("created");
 });
 
 test("a proposal survives restart and remains bound to its Code conversation and request", async () => {

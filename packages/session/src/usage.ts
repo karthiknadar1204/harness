@@ -9,7 +9,7 @@ import { fingerprint, type OperationKey, type OperationStatus } from "@repo/cont
 import { requireScope } from "./db.ts";
 import type { Connection, GenerationLease } from "./generations.ts";
 import { readIntent } from "./operations.ts";
-import { finishAttempt, reconcileAttempt } from "./recover.ts";
+import { finishAttempt, hasPendingSteps, reconcileAttempt } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
 type Row = {
@@ -105,7 +105,7 @@ function resolve(
       "SELECT attempt FROM operations WHERE id=? AND status='uncertain'",
     )
     .get(id);
-  if (!row) return;
+  if (!row || hasPendingSteps(db, id)) return;
   const evidence =
     outcome === "succeeded"
       ? { status: outcome, evidenceId, resultId: evidenceId }
