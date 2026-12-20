@@ -27,6 +27,35 @@ test("context needs explicit inference, reports the pinned model, and denies unr
   expect(run("/mode").text).toContain("Current mode  Ask");
 });
 
+test("explicit context selects a single scoped history page before dispatch", () => {
+  using t = terminalFixture();
+  const run = (...args: string[]) =>
+    t.launch(t.repo, ["exec", "--trust-root", t.repo, ...args], null);
+  const provider = [
+    "--provider",
+    "local",
+    "--model",
+    "local/tiny",
+    "--base-url",
+    "http://127.0.0.1:1/v1",
+  ];
+  expect(run(`${"x".repeat(2048)}Inspect the invoice`).code).toBe(3);
+  const id = run("/history").text.match(/prompt-[a-f0-9]{64}/)?.[0];
+  if (!id) throw new Error("Missing entry ID");
+  const prompt = `@history:${id}:2 Review it`;
+  expect(run(...provider, prompt).text).toContain("requires --context");
+  expect(run(...provider, "--context", `@history:${id}:3 Review`).text).toContain("unavailable");
+  expect(run(...provider, "--context", `@history:${id}`).text).toContain("question");
+  expect(run("/usage").text).toContain("No usage");
+  expect(run(...provider, "--context", prompt).text).toContain("outcome unknown");
+  const manifest = run("/context").text;
+  expect(manifest).toContain(`history ${id} · page 2/2`);
+  expect(manifest).not.toContain("Inspect the invoice");
+  expect(run("/new").code).toBe(0);
+  expect(run(...provider, "--context", prompt).text).toContain("unavailable");
+  expect(run("/usage").text).toContain("No usage");
+}, 15000);
+
 test("a local disconnection is replayable without blocking future prompts or sending the prompt elsewhere", () => {
   using t = terminalFixture();
   const run = (key: string, prompt: string) =>

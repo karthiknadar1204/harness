@@ -15,6 +15,7 @@ import {
   type ContextResult,
   contextHistory,
   finishContext,
+  historyRecord,
   recordContextStep,
 } from "@repo/session";
 import { type Evidence, inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
@@ -43,8 +44,23 @@ function stop(callId: OperationKey, code: Failure, reason: string): ContextResul
   };
 }
 
+function contextPrompt({ db, state, prompt }: Options): Pick<ContextInput, "prompt" | "reference"> {
+  const text = prompt.trimStart();
+  if (!text.startsWith("@history:")) return { prompt };
+  const match = /^@history:([\w-]+)(?::([1-9]\d{0,5}))?\s+(\S[\s\S]*)$/.exec(text);
+  if (!match?.[1] || !match[3])
+    throw new ConversationChanged("Use @history:<entry-id>[:page] followed by a question.");
+  try {
+    const reference = historyRecord(db, state.conversationId, match[1], Number(match[2] ?? 1));
+    return { prompt: match[3], reference };
+  } catch {
+    throw new ConversationChanged("History page unavailable. Check /history in this conversation.");
+  }
+}
+
 export async function* runContext(input: Options): AsyncGenerator<GenerationEvent> {
   const { db, state, provider, destination, selection, prompt, key, modelId, workspace } = input;
+  const question = contextPrompt(input);
   const claim = beginContext(db, {
     cwd: relative(workspace.root, input.cwd),
     state,
@@ -78,12 +94,14 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
   let result = stop(key, "cancelled", "interrupted");
   try {
     yield { type: "start", callId: key, seq: 1 };
-    result = await inspectTurn({ ...input, signal }, claim.turn).catch((error: unknown) => {
-      if (signal.aborted) return stop(key, "cancelled", "cancelled");
-      if (error instanceof RangeError) return stop(key, "limit", "context limit");
-      if (error instanceof ConversationChanged) return stop(key, "stale", "conversation changed");
-      return stop(key, "uncertain", "interrupted");
-    });
+    result = await inspectTurn({ ...input, signal }, claim.turn, question).catch(
+      (error: unknown) => {
+        if (signal.aborted) return stop(key, "cancelled", "cancelled");
+        if (error instanceof RangeError) return stop(key, "limit", "context limit");
+        if (error instanceof ConversationChanged) return stop(key, "stale", "conversation changed");
+        return stop(key, "uncertain", "interrupted");
+      },
+    );
     if (timeout.aborted && result.reason === "cancelled") result = stop(key, "limit", "time limit");
   } finally {
     input.budget.elapsedMs += performance.now() - started;
@@ -103,7 +121,11 @@ function responseFormat(
   return final ? "answer" : "decide";
 }
 
-async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult> {
+async function inspectTurn(
+  input: Options,
+  turn: Attempt,
+  question: Pick<ContextInput, "prompt" | "reference">,
+): Promise<ContextResult> {
   const {
     db,
     provider,
@@ -156,7 +178,7 @@ async function inspectTurn(input: Options, turn: Attempt): Promise<ContextResult
       workspace,
       cwd,
       mode,
-      prompt,
+      ...question,
       history,
       ...(format ? { format } : {}),
       ...(correction ? { correction } : {}),

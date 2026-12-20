@@ -35,6 +35,7 @@ export const historyHelp = [
   "  /search [--page N] <text>    Search filtered titles and messages locally",
   "  /history [page]              Read recent messages and their entry IDs",
   "  /history <entry-id> [page]   Read one entry in pages of up to 2 KiB",
+  "  @history:<entry-id>[:page] <question>   Send this filtered page with --context",
   "  /fork                        Continue a new branch without inheriting approvals",
   "  /export [md|json|jsonl] [filename] [start:end]   Preview and save a private copy",
   "                               JSONL ranges are inclusive and start at 1",

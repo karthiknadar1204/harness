@@ -17,6 +17,13 @@ export type ContextInput = {
   mode: GenerationRequest["mode"];
   format?: GenerationRequest["format"];
   prompt: string;
+  reference?: {
+    id: string;
+    role: "user" | "assistant" | "system";
+    text: string;
+    page: number;
+    pages: number;
+  };
   correction?: string;
   history: { user: string; assistant: string }[];
   plan: string | null;
@@ -115,6 +122,20 @@ export async function buildContext(input: ContextInput) {
   if (!user.content.trim() || !user.content.isWellFormed() || user.content.includes("\0"))
     throw new Error("Invalid context prompt.");
   if (!reserve(system, user)) throw new RangeError("Prompt exceeds the context budget.");
+  const prior: Item[] = [];
+  if (input.reference) {
+    const { id, role, page, pages, text } = input.reference;
+    const item: Item = {
+      source: `history ${id} · page ${page}/${pages}`,
+      role: "user",
+      content: JSON.stringify({
+        untrustedHistory: { role, page, pages, text: filterSecrets(text) },
+      }),
+    };
+    if (Buffer.byteLength(text) > 2048 || !reserve(item))
+      throw new RangeError("Selected history page exceeds the context budget.");
+    prior.push(item);
+  }
   if (workspace.identity !== workspaceIdentity(workspace.root))
     throw new Error("Workspace changed.");
   const latest = actions.at(-1);
@@ -172,9 +193,10 @@ export async function buildContext(input: ContextInput) {
     };
     if (reserve(item)) guidance.push(item);
   }
-  const prior = relevantHistory(user.content, history, plan)
-    .filter((item) => reserve(item))
-    .reverse();
+  if (!input.reference) {
+    for (const item of relevantHistory(user.content, history, plan))
+      if (reserve(item)) prior.unshift(item);
+  }
   signal.throwIfAborted();
   if (workspace.identity !== workspaceIdentity(workspace.root))
     throw new Error("Workspace changed.");

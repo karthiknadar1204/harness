@@ -30,6 +30,8 @@ export type RunOptions = {
 
 export async function* runGeneration(options: RunOptions): AsyncGenerator<GenerationEvent> {
   const { context, explicit, state, provider, key, prompt, destination } = options;
+  if (prompt.trimStart().startsWith("@history:"))
+    throw new ConversationChanged("Sharing a history page requires --context.");
   let selection: ModelSelection | null = null;
   if (provider.kind !== "local") {
     try {
