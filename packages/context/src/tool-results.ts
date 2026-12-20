@@ -3,6 +3,7 @@ import { filterSecrets } from "@repo/policy";
 import type { Evidence, Inspection, InspectionResult } from "@repo/tools";
 import { estimate, type Item } from "./budget.ts";
 import type { Manifest } from "./manifest.ts";
+import { type RetentionScope, relevant, repetitiveRead } from "./retention.ts";
 
 export type Observation = { action: Inspection; result: InspectionResult };
 
@@ -45,7 +46,7 @@ function excerpt(result: InspectionResult, full: Item) {
 export function toolResults(
   actions: Observation[],
   manifest: Manifest,
-  policy: { maskOlderResults: boolean },
+  scope: RetentionScope | null,
 ) {
   const { budget, omit, shorten } = manifest;
   const items: Item[] = [];
@@ -65,7 +66,12 @@ export function toolResults(
     }
     seen.add(key);
     const latest = i === actions.length - 1;
-    const older = policy.maskOlderResults && i < actions.length - 4 && estimate(output) > 2048;
+    const older =
+      scope && i < actions.length - 4 && estimate(output) > 2048 && !relevant(entry, scope);
+    if (older && repetitiveRead(entry)) {
+      omit(source, "older result outside recent action batch");
+      continue;
+    }
     const brief = latest ? null : excerpt(result, output);
     if (latest) budget.requireItems("Latest result", call, output);
     else if ((older && brief) || !budget.reserve(call, output)) {

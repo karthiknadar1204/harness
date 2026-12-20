@@ -20,7 +20,7 @@ export function readableTarget(workspace: ToolWorkspace, path: string) {
   }
 }
 
-function promptScope(workspace: ToolWorkspace, cwd: string, prompt: string) {
+export function promptScope(workspace: ToolWorkspace, cwd: string, prompt: string) {
   const mentioned = new Set<string>();
   const terms = new Set<string>();
   let attempts = 0;

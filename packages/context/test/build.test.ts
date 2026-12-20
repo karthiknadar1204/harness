@@ -402,6 +402,97 @@ test("mandatory material never silently falls out when a smaller window cannot h
   await expect(buildContext(input)).rejects.toThrow("Project guidance exceeds");
 });
 
+async function readNewerBatch({ write, inspect }: ReturnType<typeof fixture>) {
+  for (let i = 0; i < 4; i++) {
+    const path = `src/total${i}.ts`;
+    write(path, `export const total${i} = ${i};`);
+    await inspect({ tool: "read", path, start: 1, end: 1 });
+  }
+}
+
+test("an old repetitive read is omitted as a pair unless the task names its file", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  const path = "data/shipments.csv";
+  const rows = Array.from({ length: 60 }, (_, i) => `batch-${i},pending,central,standard`);
+  write(path, rows.join("\n"));
+  await inspect({ tool: "read", path, start: 1, end: rows.length });
+  await readNewerBatch(data);
+
+  const unrelated = await buildContext(input);
+  const sources = unrelated.manifest.map((item) => item.source);
+  expect(sources).not.toContain("action 1");
+  expect(sources).not.toContain(`read ${path}`);
+  expect(JSON.stringify(unrelated.messages)).not.toContain("pending,central,standard");
+  expect(unrelated.reads.some((file) => file.path === path)).toBe(false);
+  expect(unrelated.evidence.some((file) => file.path === path)).toBe(false);
+  const decision = unrelated.decisions.find((item) => item.source === `action 1 · read ${path}`);
+  expect(decision?.status).toBe("omitted");
+  expect(decision?.reason).toBeTruthy();
+
+  const named = await buildContext({ ...input, prompt: `Inspect ${path} for duplicates.` });
+  const position = named.manifest.findIndex((item) => item.source === `read ${path}`);
+  expect(named.manifest[position - 1]?.source).toBe("action 1");
+  expect(named.messages[position]?.content).toContain("batch-32,pending,central,standard");
+  const range = { path, start: 1, end: rows.length };
+  expect(named.reads.find((file) => file.path === path)).toMatchObject(range);
+  expect(named.evidence.find((file) => file.path === path)).toMatchObject(range);
+});
+
+test("older source and tests that use the requested identifier remain available for edits", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  input.mode = "code";
+  const files = [
+    ["src/tax.ts", "export const taxableCents = (amount: number) => amount;"],
+    ["src/tax.test.ts", "test('rounding', () => expect(taxableCents(1)).toBe(1));"],
+  ] as const;
+  for (const [path, line] of files) {
+    const lines = Array.from({ length: 56 }, (_, i) => `const adjustment${i} = ${i};`);
+    lines[27] = line;
+    write(path, lines.join("\n"));
+    await inspect({ tool: "read", path, start: 1, end: lines.length });
+  }
+  await readNewerBatch(data);
+  for (const task of [
+    { prompt: "Fix taxableCents.", plan: null },
+    { prompt: "Apply the approved plan.", plan: "Fix taxableCents." },
+  ]) {
+    const built = await buildContext({ ...input, ...task });
+    for (const [path, line] of files) {
+      const position = built.manifest.findIndex((item) => item.source === `read ${path}`);
+      expect(built.messages[position]?.content).toContain(line);
+      const range = { path, start: 1, end: 56 };
+      expect(built.reads.find((file) => file.path === path)).toMatchObject(range);
+      expect(built.evidence.find((file) => file.path === path)).toMatchObject(range);
+    }
+  }
+});
+
+test("a named read that only fits as an excerpt loses authority and is checked for freshness", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  const path = "src/prices.ts";
+  input.prompt = `Review ${path}.`;
+  input.contextWindow = 5000;
+  input.outputTokens = 512;
+  write(path, Array.from({ length: 90 }, (_, i) => `const price${i} = ${i};`).join("\n"));
+  await inspect({ tool: "read", path, start: 1, end: 90 });
+  await readNewerBatch(data);
+  const { budget, messages, manifest, reads, evidence } = await buildContext(input);
+  expect(budget.estimated).toBeLessThanOrEqual(budget.inputLimit);
+  const position = manifest.findIndex((item) => item.source === `read ${path}`);
+  expect(manifest[position - 1]?.source).toBe("action 1");
+  expect(JSON.parse(messages[position]?.content ?? "").result).toMatchObject({
+    truncated: true,
+    ranges: [],
+  });
+  expect(reads.some((file) => file.path === path)).toBe(false);
+  expect(evidence.some((file) => file.path === path)).toBe(false);
+  write(path, "const replacement = 1;");
+  await expect(buildContext(input)).rejects.toThrow("Excerpt source changed");
+});
+
 test("old large reads become paired excerpts, losing citation and edit authority until reopened", async () => {
   using data = fixture();
   const { input, write, inspect } = data;
@@ -414,11 +505,7 @@ test("old large reads become paired excerpts, losing citation and edit authority
   await inspect(read);
   const first = await buildContext(input);
   expect(first.reads).toHaveLength(1);
-  for (let i = 0; i < 4; i++) {
-    const path = `src/total${i}.ts`;
-    write(path, `export const total${i} = ${i};`);
-    await inspect({ tool: "read", path, start: 1, end: 1 });
-  }
+  await readNewerBatch(data);
   const older = await buildContext(input);
   expect(older.reads.some((file) => file.path === path)).toBe(false);
   expect(older.evidence.some((file) => file.path === path)).toBe(false);
