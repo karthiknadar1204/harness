@@ -20,16 +20,23 @@ import { type OperationKey, operationKeySchema } from "@repo/contracts/operation
 import { cacheDirectory } from "@repo/models/catalogue";
 import {
   commitCommand,
+  listJobs,
   openJournal,
   pendingRun,
   readCommandState,
   readEdit,
+  readJob,
   readProposal,
   recentInputs,
 } from "@repo/session";
-import { startEdit } from "@repo/tools";
+import { startEdit, verifyEvidence } from "@repo/tools";
 import { CopyError, prepareVerification } from "@repo/verify";
-import { registerWorkspace, type Workspace, worktreeIdentity } from "@repo/workspace";
+import {
+  projectVersion,
+  registerWorkspace,
+  type Workspace,
+  worktreeIdentity,
+} from "@repo/workspace";
 import { verifiedSession } from "../auth/session.ts";
 import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
@@ -59,6 +66,7 @@ type Options = {
 export type Controller = Awaited<ReturnType<typeof openController>>;
 
 export { ConversationChanged };
+export const jobCommand = /^\/(?:background|jobs)(?:\s|$)/;
 
 export async function openController({
   workspace,
@@ -117,6 +125,11 @@ export async function openController({
       }
     : null;
   function execute(input: string, key: OperationKey, expected: CommandState | null) {
+    if (jobCommand.test(input.trim()))
+      return {
+        state: expected ?? readCommandState(db),
+        events: failedCommand(key, "Use /background and /jobs in the interactive terminal."),
+      };
     if (isShareCommand(input))
       return {
         state: expected ?? readCommandState(db),
@@ -347,12 +360,24 @@ export async function openController({
         action: prepareVerification({ db, state, signal, workspace: tools }, turns, test, []),
       };
     },
+    listJobs: () => listJobs(db),
+    readJob(id: string) {
+      const job = readJob(db, id);
+      if (!job) return null;
+      const stale = Boolean(
+        job.result &&
+          ((job.result.projectVersion && job.result.projectVersion !== projectVersion(tools)) ||
+            !job.result.files.every((file) => verifyEvidence(tools, file))),
+      );
+      return { ...job, stale };
+    },
     generate(
       prompt: string,
       key: OperationKey,
       state: CommandState,
       signal: AbortSignal,
       budget: InferenceBudget,
+      background?: CommandState,
     ) {
       if (!provider || !choice) throw new Error("Select a provider before starting inference.");
       const options = {
@@ -373,12 +398,15 @@ export async function openController({
         provider.kind === "local" ? null : resolveModel(context, state, choice.modelId, Date.now());
       const modelId = selection?.model.id ?? choice.modelId;
       if (!modelId) throw new Error("A context model is required.");
-      if (indexedModel !== null && indexedModel !== modelId) retrieval = createRetrieval(tools);
-      indexedModel = modelId;
+      if (!background) {
+        if (indexedModel !== null && indexedModel !== modelId) retrieval = createRetrieval(tools);
+        indexedModel = modelId;
+      }
       return runContext({
         ...options,
         scope,
-        retrieval,
+        ...(background ? { background } : {}),
+        retrieval: background ? createRetrieval(tools) : retrieval,
         modelId,
         selection,
         cwd: workspace.cwd,

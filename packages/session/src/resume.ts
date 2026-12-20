@@ -6,7 +6,9 @@ import { readEdit } from "./checkpoints.ts";
 import { activeCommandState, writeActiveState } from "./command-state.ts";
 import { savedState, validatedEvents } from "./commands.ts";
 import { requireScope } from "./db.ts";
+import { backgroundTurns } from "./jobs.ts";
 import { readTurnModel } from "./model-events.ts";
+import { markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
 type Checkpoint = Parameters<typeof savedState>[0] & { key: string };
@@ -66,6 +68,14 @@ export function resumeConversation(db: Database, id: string, expected: CommandSt
     const current = activeCommandState(db);
     if (current && current.conversationId !== id)
       requireSettledWorkspace(db, current.conversationId);
+    markExpired(db);
+    if (
+      db
+        .query(`SELECT 1 ${backgroundTurns} JOIN operations o ON o.id=c.operation_id
+      WHERE b.conversation_id=? AND o.status='running'`)
+        .get(id)
+    )
+      throw new Error("Background job running. Use /jobs to inspect or cancel it before opening.");
     const state = conversationState(db, id);
     writeActiveState(db, state);
     return state;

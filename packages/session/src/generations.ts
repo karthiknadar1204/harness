@@ -12,6 +12,7 @@ import {
 import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
 import { requestErased } from "./erased.ts";
+import { backgroundTurn } from "./jobs.ts";
 import { recordSelection } from "./model-events.ts";
 import { insert, reserveStep } from "./operations.ts";
 import { type Attempt, markExpired, startAttempt, startStep } from "./recover.ts";
@@ -122,7 +123,15 @@ export function beginGeneration(db: Database, input: GenerationInput) {
         .get(key, key)
     )
       return { kind: "conflict" } as const;
-    if (mode !== state.mode || fingerprint(state) !== fingerprint(activeCommandState(db)))
+    if (mode !== state.mode) return { kind: "changed" } as const;
+    if (
+      input.parent &&
+      !db
+        .query("SELECT 1 FROM context_runs WHERE operation_id=? AND conversation_id=?")
+        .get(input.parent.turn.id, conversationId)
+    )
+      return { kind: "changed" } as const;
+    if (fingerprint(state) !== fingerprint(activeCommandState(db)) && !backgroundTurn(db, input))
       return { kind: "changed" } as const;
     const parent = input.parent ?? claimTurn(db, { ...input, modelId });
     if ("kind" in parent && parent.kind === "busy") return parent;

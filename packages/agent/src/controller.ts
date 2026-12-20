@@ -36,6 +36,9 @@ type Step = { state: CommandState; events: CommandEvents };
 
 const modes = { ask: "Ask", plan: "Plan", code: "Code" } satisfies Record<AgentMode, string>;
 export const historyHelp = [
+  "  /background <question>      Start a separate Ask job with --context. Up to two per terminal.",
+  "  /jobs                       List recent jobs. Exiting cancels running jobs.",
+  "  /jobs show|cancel <id>      Inspect a job or cancel it in its original terminal",
   "  /sessions [page]             List conversations for this project and account",
   "  /open <id>                   Reopen a conversation without running pending work",
   "  /pending                     Inspect incomplete operations and approval requests",

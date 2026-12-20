@@ -9,6 +9,7 @@ import { fingerprint, type OperationKey, type OperationStatus } from "@repo/cont
 import { usagePurpose, usagePurposeSchema } from "@repo/contracts/usage";
 import { requireScope } from "./db.ts";
 import type { Connection, GenerationLease } from "./generations.ts";
+import { backgroundTurns } from "./jobs.ts";
 import { readIntent } from "./operations.ts";
 import { finishAttempt, hasPendingSteps, reconcileAttempt } from "./recover.ts";
 import { immediate } from "./transaction.ts";
@@ -55,7 +56,9 @@ export function* conversationUsage(db: Database, conversationId: string) {
   requireScope(db, "project");
   using query = db.prepare<Row & { activity: string | null }, [string]>(
     `SELECT ${columns},json_extract(o.intent,'$.activity') AS activity
-     ${source} WHERE g.conversation_id=? ORDER BY g.created_at DESC,g.rowid DESC`,
+     ${source} WHERE g.conversation_id=?1 OR (g.conversation_id,g.turn_operation) IN (
+       SELECT c.conversation_id,c.operation_id ${backgroundTurns} WHERE b.parent_id=?1
+     ) ORDER BY g.created_at DESC,g.rowid DESC`,
   );
   for (const { activity, ...row } of query.iterate(conversationId)) {
     const label =

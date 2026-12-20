@@ -14,7 +14,7 @@ import { assessmentRequest } from "../commands/assessment.ts";
 import { integrationRequest } from "../commands/integrations.ts";
 import { memoryRequest } from "../commands/memory.ts";
 import { isNavigation } from "../commands/navigation.ts";
-import { type Controller, ConversationChanged } from "../commands/registry.ts";
+import { type Controller, ConversationChanged, jobCommand } from "../commands/registry.ts";
 import { historyAction, historyQuery } from "../commands/resume.ts";
 import { isShareCommand } from "../commands/share-history.ts";
 import { toolName } from "../commands/tools.ts";
@@ -23,6 +23,7 @@ import { diagnostic } from "../render.ts";
 import { approvalPanel, type Choice, type Review } from "./approval.ts";
 import { accent, emphasis, muted, promptEditor, safeText, warning } from "./editor.ts";
 import { generationOutput } from "./generation.ts";
+import { terminalJobs } from "./jobs.ts";
 import { modelPicker } from "./picker.ts";
 import { type StopCode, terminalSignals } from "./signals.ts";
 import { renderTool } from "./tool-result.ts";
@@ -39,6 +40,12 @@ export async function runTerminal(controller: Controller, initial: CommandState,
   let work: { abort: AbortController; finished: Promise<void> } | null = null;
   let state = initial;
   let editor = promptEditor(tui, controller.history(state), submit);
+
+  const jobs = terminalJobs(controller, (message) => {
+    if (closing) return;
+    append(muted(message));
+    tui.requestRender();
+  });
 
   function refresh() {
     const { mode, model, connection } = controller.status(state);
@@ -338,6 +345,11 @@ export async function runTerminal(controller: Controller, initial: CommandState,
       }
       await controller.verifySession();
       if (closing || signal.aborted) return;
+      if (jobCommand.test(input.trim())) {
+        const text = await jobs.execute(input, state);
+        if (!closing) append(text);
+        return;
+      }
       if (isNavigation(input) || historyQuery(input)) {
         const key = operationKeySchema.parse(crypto.randomUUID());
         const events = isNavigation(input)
@@ -384,13 +396,15 @@ export async function runTerminal(controller: Controller, initial: CommandState,
         return;
       }
       if (
+        jobCommand.test(input.trim()) ||
         isNavigation(input) ||
         historyAction(input) ||
         historyQuery(input) ||
         isShareCommand(input)
       ) {
         const abort = new AbortController();
-        progress(isNavigation(input) ? "Searching project" : "Loading conversation history");
+        if (jobCommand.test(input.trim())) progress("Managing background jobs");
+        else progress(isNavigation(input) ? "Searching project" : "Loading conversation history");
         return track(abort, manageHistory(input, abort.signal));
       }
       if (toolName(input)) return beginTool(input);
@@ -435,6 +449,7 @@ export async function runTerminal(controller: Controller, initial: CommandState,
     events = await done.promise;
   } finally {
     tui.stop();
+    await jobs.close();
   }
   if (events[2].outcome !== "disconnected")
     process.stdout.write(`${renderResult(events[1], controller.inference())}\n`);

@@ -50,6 +50,7 @@ import {
 import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
 
 type Options = RunOptions & {
+  background?: RunOptions["state"];
   scope: ProjectScope;
   retrieval: ProjectRetrieval;
   budget: InferenceBudget;
@@ -109,6 +110,7 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
   const question = contextPrompt(input);
   const claim = beginContext(db, {
     cwd: relative(workspace.root, input.cwd),
+    ...(input.background ? { background: input.background } : {}),
     localWindow: input.localWindow,
     ...(question.skill ? { skillDigest: fingerprint(question.skill) } : {}),
     state,
@@ -298,6 +300,7 @@ async function inspectTurn(
       modelId,
       purpose: mode === "plan" ? "plan" : "context",
       ...(testing ? { activity: "learning" } : {}),
+      ...(input.background ? { activity: "delegation" } : {}),
       messages,
       maxOutputTokens: outputTokens,
       tools: false,

@@ -49,6 +49,7 @@ export {
   type GenerationInput,
   type GenerationLease,
 } from "./generations.ts";
+export { backgroundKey, listJobs, readJob } from "./jobs.ts";
 export { journalVersion } from "./migrate.ts";
 export { listModelChanges, readTurnModel, type TurnModels } from "./model-events.ts";
 export {

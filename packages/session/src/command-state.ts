@@ -24,6 +24,12 @@ export function writeActiveState(db: Database, state: CommandState) {
       model_id=excluded.model_id, digest=excluded.digest`,
     values,
   );
+  writeConversationState(db, state);
+}
+
+export function writeConversationState(db: Database, state: CommandState) {
+  if (!db.inTransaction) throw new Error("Saving a conversation requires a transaction.");
+  const values = [state.conversationId, state.mode, state.modelId, fingerprint(state)];
   db.run(
     `INSERT INTO conversation_states (conversation_id,mode,model_id,digest) VALUES (?,?,?,?)
     ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,

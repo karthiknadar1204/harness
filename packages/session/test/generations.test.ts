@@ -8,17 +8,23 @@ import { fingerprint, operationKeySchema } from "@repo/contracts/operations";
 import {
   appendGeneration,
   approvePlan,
+  backgroundKey,
   beginContext,
   beginGeneration,
   commitCommand,
   contextHistory,
+  conversationHistory,
+  conversationUsage,
   finishContext,
   forkConversation,
   lastContext,
+  listJobs,
   listUsage,
   openJournal,
+  prepareDeletion,
   readCommandState,
   readGeneration,
+  readJob,
   readProposal,
   reconcileUsage,
   recordContextStep,
@@ -447,4 +453,106 @@ test("approval survives older context eviction without authorizing a new plan or
   expect(prior.filter((item) => item.approved).map((item) => item.assistant)).toEqual(["plan-0"]);
   expect(contextHistory(db, { ...scope, connection: "managed" })).toEqual([]);
   expect(lastContext(db, state.conversationId)?.approved).toBe(false);
+});
+
+test("background Ask turns preserve focus, isolate history and charge only their originating conversation", async () => {
+  using f = await fixture();
+  const { db, input } = f;
+  const parent = input.state;
+  const id = crypto.randomUUID();
+  const state = { ...parent, conversationId: id };
+  const key = backgroundKey(id);
+  const task = {
+    ...input,
+    cwd: "",
+    key,
+    modelId: input.request.modelId,
+    state,
+    background: parent,
+  };
+  expect(() => beginContext(db, { ...task, state: { ...state, mode: "code" } })).toThrow("Ask");
+  expect(beginContext(db, { ...task, key: input.key }).kind).toBe("conflict");
+  const run = beginContext(db, task);
+  if (run.kind !== "created") throw new Error(run.kind);
+  expect(readCommandState(db)).toEqual(parent);
+  expect(unfinishedOperations(db, parent.conversationId)).toEqual([]);
+  expect(() => resumeConversation(db, id, parent)).toThrow("Background job running");
+  expect(() => prepareDeletion(db, parent, id)).toThrow("Running operation");
+  const foreground = nextConversation(db);
+  expect(beginContext(db, { ...task, key: backgroundKey(crypto.randomUUID()) }).kind).toBe(
+    "changed",
+  );
+  expect(beginContext(db, task)).toMatchObject({ kind: "replay", result: null });
+  const usage = {
+    inputTokens: 8,
+    outputTokens: 2,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
+    costUsd: null,
+  };
+  for (const position of [1, 2]) {
+    const callId = operationKeySchema.parse(`step-${position}`);
+    const request = generationRequestSchema.parse({
+      ...input.request,
+      callId,
+      purpose: "context",
+      activity: "delegation",
+    });
+    const call = {
+      ...input,
+      state,
+      key: callId,
+      request,
+      parent: { turn: run.turn, position },
+    };
+    expect(beginGeneration(db, { ...call, state: parent }).kind).toBe("changed");
+    expect(beginGeneration(db, { ...call, state: foreground }).kind).toBe("changed");
+    expect(beginGeneration(db, { ...call, destination: "http://127.0.0.1:8081" }).kind).toBe(
+      "changed",
+    );
+    expect(beginGeneration(db, { ...call, request: { ...request, activity: "coding" } }).kind).toBe(
+      "changed",
+    );
+    const step = beginGeneration(db, call);
+    if (step.kind !== "created") throw new Error(step.kind);
+    appendGeneration(db, step.lease, { type: "start", seq: 1, callId });
+    appendGeneration(db, step.lease, { type: "finish", seq: 2, callId, reason: "stop", usage });
+  }
+  finishContext(db, run.turn, {
+    reason: "complete",
+    events: [
+      { type: "start", seq: 1, callId: key },
+      { type: "text", seq: 2, callId: key, text: "Found the relevant check." },
+      { type: "finish", seq: 3, callId: key, usage, reason: "stop" },
+    ],
+    files: [],
+  });
+  using reopened = await openJournal(f.options);
+  expect(readCommandState(reopened)).toEqual(foreground);
+  expect(listJobs(reopened)).toEqual([{ id, title: input.prompt, status: "succeeded", calls: 2 }]);
+  expect(readJob(reopened, id.slice(0, 8))?.result?.events[1]).toMatchObject({
+    text: "Found the relevant check.",
+  });
+  expect(conversationHistory(reopened, parent.conversationId)).toEqual([]);
+  expect(conversationHistory(reopened, id)).toHaveLength(2);
+  expect(Array.from(conversationUsage(reopened, foreground.conversationId))).toHaveLength(0);
+  expect(
+    Array.from(conversationUsage(reopened, parent.conversationId), (row) => row.activity),
+  ).toEqual(["delegation", "delegation"]);
+  expect(Array.from(conversationUsage(reopened, id))).toHaveLength(2);
+  using other = await openJournal({
+    ...f.options,
+    scope: { ...f.options.scope, profile: "other" },
+  });
+  expect(readJob(other, id)).toBeNull();
+  using anotherAccount = await openJournal({
+    ...f.options,
+    scope: { ...f.options.scope, account: { userId: "other", origin: "https://example.com" } },
+  });
+  expect(listJobs(anotherAccount)).toEqual([]);
+  expect(resumeConversation(reopened, id, foreground)).toEqual(state);
+  prepareDeletion(reopened, state, id).respond();
+  expect(readJob(reopened, id)).toBeNull();
+  expect(beginContext(db, task).kind).toBe("expired");
 });

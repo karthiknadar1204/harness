@@ -8,6 +8,7 @@ import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
 import { requestErased } from "./erased.ts";
 import { claimTurn, type TurnInput } from "./generations.ts";
+import { backgroundKey, createJob } from "./jobs.ts";
 import { type Attempt, finishAttempt, markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
@@ -67,7 +68,12 @@ export function parseResult(row: Saved) {
 }
 export function beginContext(
   db: Database,
-  input: TurnInput & { cwd: string; localWindow?: number | null; skillDigest?: string },
+  input: TurnInput & {
+    background?: TurnInput["state"];
+    cwd: string;
+    localWindow?: number | null;
+    skillDigest?: string;
+  },
 ) {
   const {
     key,
@@ -84,6 +90,7 @@ export function beginContext(
     modelId,
     mode,
     cwd: input.cwd,
+    ...(input.background ? { background: input.background.conversationId, conversationId } : {}),
     ...(input.localWindow ? { localWindow: input.localWindow } : {}),
     ...(input.skillDigest ? { skillDigest: input.skillDigest } : {}),
   });
@@ -124,8 +131,11 @@ export function beginContext(
         .get(key, key, key)
     )
       return { kind: "conflict" } as const;
-    if (fingerprint(input.state) !== fingerprint(activeCommandState(db)))
+    if (fingerprint(input.background ?? input.state) !== fingerprint(activeCommandState(db)))
       return { kind: "changed" } as const;
+    if (Boolean(input.background) !== (key === backgroundKey(conversationId)))
+      return { kind: "conflict" } as const;
+    if (input.background) createJob(db, input.background, input.state);
     const claim = claimTurn(db, input);
     if (claim.kind === "busy") return claim;
     db.run(
