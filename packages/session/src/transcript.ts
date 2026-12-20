@@ -81,7 +81,7 @@ type Turn = Parameters<typeof parseResult>[0] & {
 function finalEvents(db: Database, row: Turn): GenerationEvent[] {
   if (row.context) {
     const result = parseResult(row);
-    if (result?.reason !== "complete") return [];
+    if (result?.reason !== "complete" && result?.reason !== "investigated") return [];
     if (result.events.some((event, index) => event.seq !== index + 1 || event.callId !== row.key))
       throw new Error("Context events do not belong to this request.");
     return result.events;

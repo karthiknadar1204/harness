@@ -28,6 +28,7 @@ import {
 import { inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { ProjectChanged, projectVersion } from "@repo/workspace";
 import { buildStepContext, prepareHistory } from "./continuity.ts";
+import { delegate, delegateRequest } from "./delegate.ts";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
@@ -185,6 +186,10 @@ async function inspectTurn(
   const { mode, conversationId } = state;
   const capacity = requestLimits(selection, input.localWindow, limits);
   if (!capacity) return stop(key, "unavailable", "unknown model limits");
+  if (delegateRequest.test(prompt.trim())) {
+    const result = await delegate(input, turn, capacity);
+    return "error" in result ? stop(key, result.error, result.error) : result;
+  }
   const { contextWindow, outputTokens } = capacity;
   const testing = regressionRequest.test(prompt.trim());
   const target = testing && mode === "code" ? regressionTarget(db, workspace, prompt) : null;

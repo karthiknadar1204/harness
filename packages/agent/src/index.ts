@@ -1,5 +1,6 @@
 export { disabledReason, type ModelContext, resolveModel } from "./catalogue.ts";
 export { type CommandContext, commandStatus, historyHelp, runCommand } from "./controller.ts";
+export { delegateRequest } from "./delegate.ts";
 export { commandEvents, failedCommand, stopEvents } from "./events.ts";
 export { createSubmission, type Submission } from "./identity.ts";
 export {
