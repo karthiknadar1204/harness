@@ -29,6 +29,15 @@
         "^check-types"
       ]
     },
+    "@repo/context#check-types": {
+      "dependsOn": [
+        "^check-types"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/evals/retrieval/**"
+      ]
+    },
     "dev": {
       "cache": false,
       "persistent": true,

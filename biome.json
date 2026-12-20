@@ -17,6 +17,7 @@
       "packages/workspace/**",
       "packages/verify/**",
       "evals/shop/**",
+      "evals/retrieval/**",
       "!!**/dist",
       "!!**/.turbo",
       "!!**/node_modules"
