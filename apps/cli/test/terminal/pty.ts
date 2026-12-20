@@ -16,10 +16,6 @@ type Action =
 export const exit = [{ send: "/exit\r" }, { expect: "Goodbye." }];
 
 export function terminalFixture() {
-  return installedTerminal(executable);
-}
-
-export function installedTerminal(binary: string) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "harness terminal ")));
   const repo = join(home, "shop");
   const nested = join(repo, "apps", "store");
@@ -39,7 +35,8 @@ export function installedTerminal(binary: string) {
   if (!init.success) throw new Error(init.stderr.toString());
 
   function launch(cwd: string, args: string[], actions: Action[] | null) {
-    const command = actions === null ? [binary] : ["python3", "-I", "-X", "utf8", driver, binary];
+    const command =
+      actions === null ? [executable] : ["python3", "-I", "-X", "utf8", driver, executable];
     const result = Bun.spawnSync([...command, ...args], {
       cwd,
       env,

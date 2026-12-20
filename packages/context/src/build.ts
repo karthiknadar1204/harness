@@ -116,7 +116,11 @@ function previousExchanges(input: ContextInput, prompt: string, manifest: Manife
   return { required, optional };
 }
 
-export async function buildContext(input: ContextInput) {
+export function buildContext(input: ContextInput) {
+  return assembleContext(input, { maskOlderResults: true });
+}
+
+export async function assembleContext(input: ContextInput, policy: { maskOlderResults: boolean }) {
   const { workspace, actions, contextWindow, outputTokens, signal, retrieval } = input;
   signal.throwIfAborted();
   if (workspace.identity !== workspaceIdentity(workspace.root))
@@ -126,7 +130,7 @@ export async function buildContext(input: ContextInput) {
   const { budget, include, omit, shorten } = manifest;
   const { items, selected, user } = prefix(input, manifest);
   const { required, optional } = previousExchanges(input, user.content, manifest);
-  const observations = toolResults(actions, manifest);
+  const observations = toolResults(actions, manifest, policy);
   const memory = recallItems(input.reference ? [] : (input.lessons ?? []), manifest);
   const mapLimit = Math.min(
     2048,

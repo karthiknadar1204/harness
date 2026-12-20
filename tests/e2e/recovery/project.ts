@@ -1,12 +1,8 @@
-import { executable } from "../../../apps/cli/test/terminal/fixture.ts";
-import { installedTerminal } from "../../../apps/cli/test/terminal/pty.ts";
+import { terminalFixture as terminal } from "../../../apps/cli/test/terminal/pty.ts";
 import { discoverWorkspace, registerWorkspace } from "../../../packages/workspace/src/index.ts";
 
-export const binary = process.env.HARNESS_E2E_CLI ?? executable;
-
-export function terminal() {
-  return installedTerminal(binary);
-}
+export { executable as binary } from "../../../apps/cli/test/terminal/fixture.ts";
+export { terminal };
 
 export async function journal(t: ReturnType<typeof terminal>) {
   const workspace = await discoverWorkspace(t.repo);

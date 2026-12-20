@@ -2,7 +2,7 @@ export const methods = ["exact", "map", "language", "mask", "compact", "memory"]
 export type Method = (typeof methods)[number];
 
 export const criteria = {
-  trialsPerTask: 5,
+  trialsPerTask: 6,
   requestsPerTrial: 1,
   maxOutputTokens: 96,
   maxInputTokens: 4000,
