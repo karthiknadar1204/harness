@@ -1,9 +1,11 @@
 import { type GenerationRequest, inspectionOverhead } from "@repo/contracts/generations";
+import type { RecallCandidate } from "@repo/contracts/learning";
 import { filterSecrets } from "@repo/policy";
 import { inspectWorkspace, sourceIsCurrent, type ToolWorkspace } from "@repo/tools";
 import { ProjectChanged, projectVersion, workspaceIdentity } from "@repo/workspace";
 import type { Item } from "./budget.ts";
 import { contextManifest, type Manifest } from "./manifest.ts";
+import { recallItems } from "./memory.ts";
 import { prefix } from "./prefix.ts";
 import { formatMap, type Retrieval } from "./retrieve.ts";
 import { type Observation, toolResults } from "./tool-results.ts";
@@ -26,6 +28,7 @@ export type ContextInput = {
   history: { user: string; assistant: string; id?: string; keep?: boolean }[];
   schemaTokens?: number;
   continuity?: string;
+  lessons?: readonly RecallCandidate[];
   plan: string | null;
   actions: Observation[];
   contextWindow: number;
@@ -122,6 +125,7 @@ export async function buildContext(input: ContextInput) {
   const { items, selected, user } = prefix(input, manifest);
   const { required, optional } = previousExchanges(input, user.content, manifest);
   const observations = toolResults(actions, manifest);
+  const memory = recallItems(input.reference ? [] : (input.lessons ?? []), manifest);
   const mapLimit = Math.min(
     2048,
     budget.remaining(),
@@ -198,6 +202,7 @@ export async function buildContext(input: ContextInput) {
   return {
     ...manifest.assemble([
       ...items,
+      ...memory.items,
       ...prior,
       ...required,
       ...selected,
@@ -205,6 +210,7 @@ export async function buildContext(input: ContextInput) {
       ...observations.items,
     ]),
     evidence: observations.evidence,
+    memory: memory.uses,
     reads: observations.reads,
     candidates,
   };

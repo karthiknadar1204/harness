@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { editsSchema, generationEventSchema } from "@repo/contracts/generations";
+import { memoryUseSchema } from "@repo/contracts/learning";
 import { modelIdSchema } from "@repo/contracts/models";
 import { fingerprint, retryWindowMs } from "@repo/contracts/operations";
 import { z } from "zod";
@@ -32,6 +33,7 @@ const stepSchema = z.strictObject({
   projectVersion,
   callId: z.string(),
   modelId: modelIdSchema.optional(),
+  memory: z.array(memoryUseSchema).max(3).optional(),
   budget: z
     .strictObject({
       window: z.int().positive(),
@@ -186,6 +188,10 @@ type Scope = {
   projectVersion?: string;
 };
 export function contextHistory(db: Database, scope: Scope) {
+  const uses = db.query<{ id: string; revision: number }, [string]>(`
+    SELECT DISTINCT json_extract(m.value,'$.id') AS id,json_extract(m.value,'$.revision') AS revision
+    FROM context_steps s,json_each(s.data,'$.memory') m WHERE s.operation_id=?
+  `);
   const rows = db
     .query<
       Saved & { operation_id: string; prompt: string; approved_at: number | null },
@@ -219,6 +225,7 @@ export function contextHistory(db: Database, scope: Scope) {
         .join("");
       return {
         id: `turn-${row.operation_id}`,
+        memory: uses.all(row.operation_id),
         user: row.prompt,
         projectVersion: answer?.projectVersion,
         assistant: text ?? "",

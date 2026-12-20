@@ -22,6 +22,7 @@ import {
   type ContextResult,
   finishContext,
   historyRecord,
+  type ProjectScope,
   recordContextStep,
 } from "@repo/session";
 import { inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
@@ -30,6 +31,7 @@ import { prepareHistory } from "./continuity.ts";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
+import { recall } from "./recall.ts";
 import {
   inspectionLimit,
   inspectionOutcome,
@@ -39,6 +41,7 @@ import {
 import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
 
 type Options = RunOptions & {
+  scope: ProjectScope;
   retrieval: ProjectRetrieval;
   budget: InferenceBudget;
   workspace: ToolWorkspace;
@@ -178,6 +181,8 @@ async function inspectTurn(
     inputLimit: inputAllowance(contextWindow, outputTokens, 0).inputLimit,
     explicitPage: Boolean(question.reference),
   });
+  const recallForStep = () =>
+    question.reference ? [] : recall(db, workspace, input.scope, question.prompt);
   const actions: ContextInput["actions"] = [];
   const reopen = reopenMissing();
   let correction: string | undefined;
@@ -188,7 +193,8 @@ async function inspectTurn(
   const repeated = repeatedActions();
   for (let position = 1; budget.steps < limits.steps; position++) {
     signal.throwIfAborted();
-    const { omissions, ...prior } = historyForStep();
+    const lessons = recallForStep();
+    const { omissions, ...prior } = historyForStep(lessons);
     const final = answerOnly || budget.steps + 1 === limits.steps;
     const format =
       provider.kind === "managed"
@@ -206,6 +212,7 @@ async function inspectTurn(
       reads,
       candidates,
       budget: report,
+      memory,
       decisions,
     } = await buildContext({
       workspace,
@@ -214,6 +221,7 @@ async function inspectTurn(
       mode,
       ...question,
       ...prior,
+      lessons,
       ...(format ? { format } : {}),
       ...(correction ? { correction } : {}),
       actions,
@@ -227,6 +235,8 @@ async function inspectTurn(
     if (blocked) return stop(key, blocked.code, blocked.reason);
     if (!files.every((file) => verifyEvidence(workspace, file)))
       return stop(key, "stale", "evidence changed");
+    if (lessons.length && fingerprint(lessons) !== fingerprint(recallForStep()))
+      return stop(key, "stale", "project lessons changed");
     const cost = reserveCost(selection?.model ?? null, report.estimated, outputTokens);
     if (!(budget.spent + cost <= limits.usd)) return stop(key, "limit", "cost limit");
     budget.steps++;
@@ -242,6 +252,7 @@ async function inspectTurn(
       ...(format ? { format } : {}),
     });
     const batch: ContextInput["actions"] = [];
+    let received = false;
     try {
       const stream = streamCall(
         db,
@@ -260,6 +271,7 @@ async function inspectTurn(
       );
       let raw = "";
       for await (const event of stream) {
+        if (event.type === "text" || event.type === "finish") received = true;
         if (event.type === "error") return stop(key, event.code, event.code);
         if (event.type === "text") {
           budget.bytes += Buffer.byteLength(event.text);
@@ -351,6 +363,7 @@ async function inspectTurn(
         callId,
         modelId,
         budget: report,
+        ...(received && memory.length ? { memory } : {}),
         decisions: [...omissions, ...decisions],
         manifest,
         actions: batch,

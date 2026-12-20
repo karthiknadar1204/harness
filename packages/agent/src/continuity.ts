@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { type ContextDecision, continuity, updateSummary } from "@repo/context";
+import type { RecallCandidate } from "@repo/contracts/learning";
 import {
   compactContext,
   contextHistory,
@@ -40,7 +41,7 @@ export function prepareHistory({
   const keep = new Set(saved ? recent.slice(-2).map((entry) => entry.id) : []);
   const repair = repairEvidence(db, scope);
 
-  return () => {
+  return (lessons?: readonly RecallCandidate[]) => {
     const omissions: ContextDecision[] = [];
     const valid = new Set<string>();
     for (const entry of entries) {
@@ -52,7 +53,17 @@ export function prepareHistory({
         });
         if (!entry.approved) continue;
       }
-      if (entry.files.every((file) => verifyEvidence(workspace, file))) valid.add(entry.id);
+      if (
+        entry.memory.some(
+          (use) => !lessons?.some((item) => item.id === use.id && item.revision === use.revision),
+        )
+      )
+        omissions.push({
+          source: `history ${entry.id}`,
+          status: "omitted",
+          reason: "lesson no longer selected",
+        });
+      else if (entry.files.every((file) => verifyEvidence(workspace, file))) valid.add(entry.id);
       else
         omissions.push({
           source: `history ${entry.id}`,

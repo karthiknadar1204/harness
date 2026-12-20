@@ -24,3 +24,13 @@ export const lessonEvidenceSchema = z.strictObject({
 });
 
 export type LessonEvidence = z.infer<typeof lessonEvidenceSchema>;
+
+export const memoryUseSchema = z.strictObject({
+  id: z.uuid(),
+  revision: z.int().positive(),
+  scope: z.enum(["worktree", "project"]),
+  reason: text(256),
+  tokens: z.int().min(1).max(500),
+});
+export type MemoryUse = z.infer<typeof memoryUseSchema>;
+export type RecallCandidate = Omit<MemoryUse, "tokens"> & { text: string };
