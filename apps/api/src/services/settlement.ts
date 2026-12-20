@@ -53,7 +53,7 @@ export async function dispatch({ db, gateway, attempt, request, stream }: Dispat
   } catch (error) {
     stop.abort();
     const rejected = error instanceof GatewayRejection ? error.code : null;
-    const status = rejected ? "failed" : stream.signal.aborted ? "cancelled" : "uncertain";
+    const status = stream.signal.aborted ? "cancelled" : rejected ? "failed" : "uncertain";
     const saved = await finishGeneration(db, attempt, {
       status,
       provider: managedProvider,
@@ -70,7 +70,8 @@ export async function dispatch({ db, gateway, attempt, request, stream }: Dispat
             }
           : null,
     }).catch(() => false);
-    stream.emit({ type: "error", code: saved ? (rejected ?? status) : "uncertain" });
+    const code = status === "cancelled" ? status : (rejected ?? status);
+    stream.emit({ type: "error", code: saved ? code : "uncertain" });
   }
 }
 

@@ -3,6 +3,7 @@ import type { GenerationRequest, Usage } from "@repo/contracts/generations";
 import { inspectionFormats, usageSchema } from "@repo/contracts/generations";
 import { type LanguageModelUsage, Output, streamText, wrapLanguageModel } from "ai";
 import { z } from "zod";
+import { headerGenerationId, openGatewayStream } from "./gateway-rate-limit.ts";
 
 export const managedModel = "openai/gpt-5-mini";
 export const managedProvider = "azure";
@@ -50,7 +51,7 @@ export function managedGateway(apiKey: string) {
 export type ManagedGateway = ReturnType<typeof managedGateway>;
 
 export class GatewayRejection extends Error {
-  constructor(readonly code: "limit" | "denied") {
+  constructor(readonly code: "provider_rate_limit" | "denied") {
     super("Gateway declined the request.");
   }
 }
@@ -80,11 +81,12 @@ export async function streamGateway({ gateway, request, signal, identify, text }
       async wrapStream({ doStream }) {
         let response: Awaited<ReturnType<typeof doStream>>;
         try {
-          response = await doStream();
+          response = await openGatewayStream(doStream, signal);
         } catch (error) {
           if (GatewayError.isInstance(error)) {
             await remember(error.generationId);
-            if (error.statusCode === 429) rejection = new GatewayRejection("limit");
+            await remember(headerGenerationId(error));
+            if (error.statusCode === 429) rejection = new GatewayRejection("provider_rate_limit");
             else if ([400, 401, 403, 404, 422].includes(error.statusCode))
               rejection = new GatewayRejection("denied");
           }

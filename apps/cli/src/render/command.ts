@@ -33,6 +33,8 @@ const generationErrors = {
   repeated: "Stopped a repeated inspection with unchanged evidence.",
   invalid_response: "The model returned an invalid action or answer. Check /context.",
   limit: "Generation limit reached. Check the prompt size, budget and provider rate limit.",
+  provider_rate_limit:
+    "Model provider rate limit reached. Check /usage, then retry later with a new request ID.",
   context_limit:
     "Required context exceeds the model window. Narrow the task or choose a larger model. Check /context before retrying with a new request ID.",
 } satisfies Record<GenerationCode, string>;
