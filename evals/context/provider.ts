@@ -59,7 +59,7 @@ export async function choose(
     temperature: 0,
     seed,
     max_tokens: request.maxOutputTokens,
-    grammar: "root ::= " + allowed.map((c) => JSON.stringify(c)).join(" | "),
+    grammar: `root ::= ${allowed.map((c) => JSON.stringify(c)).join(" | ")}`,
   });
   const start = performance.now();
   try {
@@ -70,7 +70,7 @@ export async function choose(
       body,
       signal,
     });
-    if (!response.ok) throw new ProviderUnavailable("Inference HTTP " + response.status);
+    if (!response.ok) throw new ProviderUnavailable(`Inference HTTP ${response.status}`);
     let text = "";
     for await (const event of chatEvents(response, request)) {
       if (event.type === "error") throw new ProviderUnavailable(event.code);

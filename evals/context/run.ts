@@ -61,6 +61,8 @@ export async function evaluate() {
   }
   return {
     model: server.modelId,
+    modelSha256: process.env.HARNESS_TEST_MODEL_SHA256 ?? null,
+    runnerSha256: process.env.HARNESS_TEST_RUNNER_SHA256 ?? null,
     taskDigest: fingerprint(tasks),
     independentTasks: tasks.length,
     experiment:
@@ -76,7 +78,7 @@ export async function evaluate() {
 
 if (import.meta.main) {
   try {
-    process.stdout.write(JSON.stringify(await evaluate(), null, 2) + "\n");
+    process.stdout.write(`${JSON.stringify(await evaluate(), null, 2)}\n`);
   } catch (error) {
     console.error(error);
     process.exitCode = error instanceof ProviderUnavailable ? 69 : 1;

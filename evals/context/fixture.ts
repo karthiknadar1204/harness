@@ -130,7 +130,7 @@ test("precedent",()=>expect(previous(1)).toBe(${task.name === "retryDelay" ? 600
       const relevant = addLesson(task.lesson);
       addLesson("Prefer the existing palette for accessibility and typography adjustments.");
       function recall() {
-        return search(db, workspace, task.name + " " + task.problem, null).map(
+        return search(db, workspace, `${task.name} ${task.problem}`, null).map(
           ({ id, text, revision, reason }) => ({
             id,
             text,

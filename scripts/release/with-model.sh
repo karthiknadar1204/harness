@@ -21,7 +21,9 @@ fetch() {
 }
 pushd "$work" >/dev/null
 fetch llama.tar.gz "https://github.com/ggml-org/llama.cpp/releases/download/b13529/llama-b13529-bin-$platform.tar.gz" "$hash"
-fetch model.gguf "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09816acd5d99df7be770d85ea30822623dab342c/SmolLM2-135M-Instruct-Q4_K_M.gguf" 2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d
+export HARNESS_TEST_RUNNER_SHA256="$hash"
+export HARNESS_TEST_MODEL_SHA256=2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d
+fetch model.gguf "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/09816acd5d99df7be770d85ea30822623dab342c/SmolLM2-135M-Instruct-Q4_K_M.gguf" "$HARNESS_TEST_MODEL_SHA256"
 mkdir runner
 tar -xzf llama.tar.gz -C runner --strip-components=1
 port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')

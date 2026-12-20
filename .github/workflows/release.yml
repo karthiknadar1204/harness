@@ -84,13 +84,17 @@ jobs:
           bun scripts/release/test-upgrade.ts "$RUNNER_TEMP/bb493c1b50dfc7c47b681d37cb39b91a6f7b6ec3/apps/cli/dist/harness" "$RUNNER_TEMP/harness"
           python3 -I apps/cli/test/install/rollback.py "$RUNNER_TEMP/04a366e790807ec7f414f7f06bce7326de99d59f/apps/cli/dist/harness" "$PWD"/dist/release/harness-*-linux-x64.tar.gz
 
+  system:
+    needs: build
+    uses: ./.github/workflows/e2e.yml
+
   tag-checks:
     if: github.ref_type == 'tag'
     uses: ./.github/workflows/cli.yml
 
   notarize:
     if: github.ref_type == 'tag' && github.ref_protected && github.repository == 'karthiknadar1204/harness'
-    needs: [upgrade, tag-checks]
+    needs: [upgrade, system, tag-checks]
     environment: release
     timeout-minutes: 30
     runs-on: ${{ matrix.runner }}
