@@ -3,20 +3,11 @@ import { getGeneration, getGenerationDigest, listUsage } from "@repo/account-db/
 import type { Auth } from "@repo/auth";
 import { operationKeySchema } from "@repo/contracts/operations";
 import { Hono } from "hono";
-import { createMiddleware } from "hono/factory";
 import { requireUser } from "../middleware/require-user.ts";
+import { sameOrigin } from "../middleware/same-origin.ts";
 import type { ManagedGateway } from "../services/gateway.ts";
 import type { GenerationStreams } from "../services/live-generations.ts";
 import { generationSettlement } from "../services/settlement.ts";
-
-export function sameOrigin(auth: Auth) {
-  return createMiddleware(async (c, next) => {
-    const origin = c.req.header("Origin");
-    if ((origin || c.req.header("Cookie")) && origin !== auth.options.baseURL)
-      return c.json({ error: "denied" }, 403);
-    await next();
-  });
-}
 
 export function generationStatusRoutes(
   auth: Auth,

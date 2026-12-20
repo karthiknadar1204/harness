@@ -8,6 +8,7 @@
     "./schema": "./src/schema/index.ts",
     "./migrations": "./src/migrations.ts",
     "./usage": "./src/usage.ts",
+    "./devices": "./src/queries/devices.ts",
     "./operations": "./src/operations.ts",
     "./model-preferences": "./src/model-preferences.ts"
   },

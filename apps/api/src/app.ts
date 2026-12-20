@@ -3,6 +3,7 @@ import type { Auth } from "@repo/auth";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { accountRoutes } from "./routes/account.ts";
+import { deviceRoutes } from "./routes/devices.ts";
 import { generationRoutes } from "./routes/generations.ts";
 import { modelPreferenceRoutes } from "./routes/model-preferences.ts";
 import { modelRoutes } from "./routes/models.ts";
@@ -45,6 +46,7 @@ export function createApp({
   app.route("/api", accountRoutes(auth));
   app.route("/api", operationRoutes(auth, db));
   const directory = createModelDirectory(models);
+  app.route("/v1", deviceRoutes(auth, db));
   app.route("/v1", modelRoutes(auth, directory));
   app.route("/v1", modelPreferenceRoutes(auth, db, directory));
   app.route("/v1", generationRoutes(auth, db, directory, generation));

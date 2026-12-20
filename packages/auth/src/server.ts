@@ -2,6 +2,7 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import type { AccountDatabase } from "@repo/account-db";
 import * as schema from "@repo/account-db/schema";
 import { cliClientId } from "@repo/contracts/account";
+import { sessionAgents } from "@repo/contracts/devices";
 import { betterAuth } from "better-auth";
 import { bearer, deviceAuthorization } from "better-auth/plugins";
 
@@ -19,6 +20,17 @@ export function createAuth({ db, origin, secret, github }: AuthConfig) {
     secret,
     trustedOrigins: [origin],
     database: drizzleAdapter(db, { provider: "pg", schema }),
+    databaseHooks: {
+      session: {
+        create: {
+          async before(session, context) {
+            const userAgent =
+              context?.path === "/device/token" ? sessionAgents.cli : sessionAgents.browser;
+            return { data: { ...session, userAgent } };
+          },
+        },
+      },
+    },
     socialProviders: { github },
     account: { encryptOAuthTokens: true },
     plugins: [

@@ -6,6 +6,7 @@ import { type GenerationStatus, generationRequestSchema } from "@repo/contracts/
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { requireUser } from "../middleware/require-user.ts";
+import { sameOrigin } from "../middleware/same-origin.ts";
 import { managedGateway, managedModel, managedProvider } from "../services/gateway.ts";
 import { generationStreams } from "../services/live-generations.ts";
 import type { ModelDirectory } from "../services/models.ts";
@@ -15,7 +16,7 @@ import {
   quoteGeneration,
 } from "../services/quota.ts";
 import { dispatch } from "../services/settlement.ts";
-import { generationStatusRoutes, sameOrigin } from "./generation-status.ts";
+import { generationStatusRoutes } from "./generation-status.ts";
 
 export function generationRoutes(
   auth: Auth,
