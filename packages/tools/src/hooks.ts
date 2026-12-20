@@ -108,7 +108,8 @@ export function prepareHook(
     lines: [
       verb === "enable"
         ? "Opt in only. Each execution needs separate approval."
-        : "Run once in isolated Docker on read-only copies.",
+        : "Run once in isolated Docker on read-only copies of working tree files.",
+      ...(event === "before-commit" ? ["Working tree files can differ from staged files."] : []),
       `${name} · ${hook.event} · ${hook.purpose}`,
       `bun ./${hook.entry} · ${timeoutMs} ms · ${maxOutputBytes} bytes`,
       ...files.map((file) => `${file.path} · ${fingerprint(file.text).slice(0, 12)}`),

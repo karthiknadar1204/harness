@@ -258,5 +258,5 @@ export function prepareVerification(
       return save("unverified", reason, []);
     }
   }
-  return { review, download, respond, runnable: copies.tests.length > 0 };
+  return { id, review, download, respond, runnable: copies.tests.length > 0 };
 }

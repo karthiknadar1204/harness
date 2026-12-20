@@ -296,12 +296,12 @@ export async function openController({
         io,
       );
     },
-    afterVerify(state: CommandState, signal: AbortSignal, io: Interaction, turns: string[]) {
+    afterVerify(state: CommandState, signal: AbortSignal, io: Interaction, verificationId: string) {
       return eventHooks(
         { db, state, workspace: tools, signal, verify: () => this.verifySession() },
         io,
         "after-verify",
-        turns.join("+"),
+        verificationId,
       );
     },
     canGenerate(input: string, state: CommandState) {

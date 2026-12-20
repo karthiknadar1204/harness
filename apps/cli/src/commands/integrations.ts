@@ -1,6 +1,6 @@
 import { commandEvents, failedCommand } from "@repo/agent";
 import { selectSkill, skillList } from "@repo/context";
-import type { CommandName } from "@repo/contracts/events";
+import { commandSchema } from "@repo/contracts/events";
 import { fingerprint, type OperationKey } from "@repo/contracts/operations";
 import { filterSecrets } from "@repo/policy";
 import { recordDecision, requireCurrentConversation, unresolvedAction } from "@repo/session";
@@ -104,7 +104,7 @@ export async function integration(
   const message = (value: string) =>
     commandEvents(
       key,
-      text.slice(1).split(/\s+/)[0] as CommandName,
+      commandSchema.parse(text.slice(1).split(/\s+/)[0]),
       { type: "message", text: bounded(value) },
       { outcome: "success", exitCode: 0 },
     );
@@ -130,7 +130,7 @@ export async function integration(
     }
     const id = actionId(text);
     const action: ReviewedAction = await prepare(ctx, text);
-    if (action.tool === "commit" && !(await eventHooks(ctx, io, "before-commit", action.digest)))
+    if (action.tool === "commit" && !(await eventHooks(ctx, io, "before-commit", id)))
       return failedCommand(key, "Before-commit hook did not pass. No commit made.");
     const result = await perform(ctx, io, action, id);
     return result.status === "completed"

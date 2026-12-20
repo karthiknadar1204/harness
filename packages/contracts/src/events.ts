@@ -11,7 +11,7 @@ export const commandStateSchema = z.strictObject({
 });
 export type CommandState = z.infer<typeof commandStateSchema>;
 
-const commandSchema = z.enum([
+export const commandSchema = z.enum([
   "help",
   "status",
   "usage",
