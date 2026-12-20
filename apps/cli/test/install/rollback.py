@@ -139,17 +139,17 @@ def verify(home, previous, archive):
         execute("before", "/status") == before, "Failed upgrade changed local state"
     )
 
-    shutil.copyfile(archive, candidate)
-    sign(candidate)
-    install(upgrade, None, new)
-    require(execute("before", "/status") == before, "Upgrade changed request replay")
     execute("edit-mode", "/mode plan")
-    after = execute("after", "/status")
+    edited = execute("edited", "/status")
     pending = queue()
     require(
         pending["status"] == "claimed" and not pending["replayed"],
         "Invalid pending operation",
     )
+
+    shutil.copyfile(archive, candidate)
+    sign(candidate)
+    install(upgrade, None, new)
     install(initial, "Use --rollback", new)
 
     cached_signature = cli.parent / ".harness" / old / signature.name
@@ -158,7 +158,7 @@ def verify(home, previous, archive):
     install(rollback, "Invalid release signature", new)
     cached_signature.write_bytes(valid)
     install(rollback, None, old)
-    require(execute("after", "/status") == after, "Rollback lost updated state")
+    require(execute("edited", "/status") == edited, "Rollback lost updated state")
     status = json.loads(execute("restored", "/status").splitlines()[1])
     require(status["mode"] == "plan", "Rollback revived the old conversation mode")
     require(
@@ -167,16 +167,25 @@ def verify(home, previous, archive):
     )
 
     install(upgrade, None, new)
+    require(execute("before", "/status") == before, "Upgrade changed request replay")
+    require(execute("edited", "/status") == edited, "Migration lost updated state")
     (journal,) = (state / "harness/journals").glob("*.sqlite")
-    with closing(sqlite3.connect(journal)) as db:
-        supported = db.execute("PRAGMA user_version").fetchone()[0]
-        db.execute(f"PRAGMA user_version = {supported + 1}")
+    backup = journal.with_name(journal.name + ".v14.backup")
+    require(backup.is_file(), "Missing pre-migration backup")
+    with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as db:
+        require(db.execute("PRAGMA user_version").fetchone()[0] == 14, "Invalid backup")
+    supported = json.loads(run([cli, "doctor", "--json"], "", None))["journalVersion"]
+    require(supported > 14, "Expected the new journal schema")
     install(rollback, "Incompatible journal", new)
     with closing(sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)) as db:
         require(
-            db.execute("PRAGMA user_version").fetchone()[0] == supported + 1,
+            db.execute("PRAGMA user_version").fetchone()[0] == supported,
             "Rollback rewrote the journal",
         )
+    require(
+        queue() == {**pending, "replayed": True},
+        "Rejected rollback repeated the pending operation",
+    )
     print(
         f"Signed installation, upgrade rejection, replay and rollback passed for {sys.platform}-{arch}"
     )
