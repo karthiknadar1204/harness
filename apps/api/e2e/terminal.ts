@@ -60,17 +60,21 @@ export async function createTerminal(origin: string) {
     return collect(run(args, service, input));
   }
 
-  type Step = { send: string } | { expect: string };
+  type Step = { send: string } | { expect: string; timeout?: number };
 
-  function interactive(args: string[], steps: Step[]) {
+  function shell(args: string[], steps: Step[]) {
     const driver = resolve(import.meta.dir, "../../cli/test/terminal/pty-driver.py");
     return collect(
       launch(
-        ["python3", "-I", "-X", "utf8", driver, executable, "--account", ...args],
+        ["python3", "-I", "-X", "utf8", driver, executable, ...args],
         origin,
         JSON.stringify([{ expect: "Trust this directory" }, { send: "yes\r" }, ...steps]),
       ),
     );
+  }
+
+  function interactive(args: string[], steps: Step[]) {
+    return shell(["--account", ...args], steps);
   }
 
   function interact(actions: Step[]) {
@@ -161,6 +165,8 @@ export async function createTerminal(origin: string) {
     capture,
     interact,
     interactive,
+    shell,
+    exports: join(home, "state", "harness", "exports"),
     project,
     exec,
     execProject,
