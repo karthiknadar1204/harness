@@ -66,7 +66,7 @@ const commands = {
   learning: "/learning [on|pause|run]  Inspect or enable local reviews of verified fixes",
   memory: "/memory [on|off]  Control approved hints in --context",
   "approve-plan": "/approve-plan <request-id>   Retain a reviewed plan in this conversation",
-  usage: "/usage          Show recent calls and charges for this conversation",
+  usage: "/usage          Show conversation totals and recent request IDs",
   model: "/model [id]     Browse models or select one for this conversation",
   mode: "/mode [name]    Show the mode or choose ask, plan or code",
   new: "/new            Start a new conversation in Ask mode",

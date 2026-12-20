@@ -1,5 +1,6 @@
+import type { UsageFilter } from "@repo/contracts/usage";
 import { managedProvider } from "@repo/models/provider";
-import { accountOrigin, currentAccount, managedCatalogue } from "./api.ts";
+import { accountOrigin, currentAccount, managedCatalogue, managedUsage } from "./api.ts";
 import { credentials } from "./credentials.ts";
 import { preferenceClient } from "./preferences.ts";
 
@@ -17,6 +18,8 @@ export function profileSession(profile: string) {
         error: null,
         provider: managedProvider(origin, token),
         models: () => managedCatalogue(origin, token),
+        usage: (filter: UsageFilter, signal: AbortSignal) =>
+          managedUsage(origin, token, filter, signal),
         ...preferenceClient(origin, token),
       };
     await store.remove();

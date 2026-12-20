@@ -130,7 +130,10 @@ export function beginGeneration(db: Database, input: GenerationInput) {
     const stepClaim = reserveStep(db, turn, {
       kind: "model-call",
       position: input.parent?.position ?? 1,
-      intent: { requestDigest: fingerprint(request) },
+      intent: {
+        requestDigest: fingerprint(request),
+        ...(request.activity ? { activity: request.activity } : {}),
+      },
     });
     if (stepClaim.kind !== "created") throw new Error("Cannot reserve the model call.");
     const step = startStep(db, turn, stepClaim.receipt.id, leaseMs);

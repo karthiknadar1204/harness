@@ -68,6 +68,7 @@ Context runs save filtered excerpts, inspections and model calls in the local jo
   whoami                 Check the current CLI account
   logout                 Revoke the current CLI session
   models                 List public language models offline
+  usage                  Show managed account usage for the last 30 days in UTC
   exec <prompt | ->      Run one command or read a prompt from a pipe
   queue                  Save an Ask prompt locally without calling a model
 
@@ -85,7 +86,14 @@ Model calls for the terminal and exec (disabled by default)
   provider set direct    Read a personal OpenAI key from stdin into the profile keychain
   provider clear direct  Remove the saved key. HARNESS_OPENAI_KEY overrides the keychain
 
-Model calls can incur charges. Use /usage to see conversation receipts.
+Model calls can incur charges. Use /usage for conversation totals and recent request IDs.
+
+Account usage options
+  --from YYYY-MM-DD      First day in UTC (inclusive)
+  --to YYYY-MM-DD        Last day in UTC (inclusive, up to 366 days per report)
+  --model <id>           Filter by exact model ID
+  --purpose <name>       coding, plan, summary, learning or delegation
+  --json                 Print the account report as JSON
 
 Model catalogue options
   --account              Check model access for the signed-in account

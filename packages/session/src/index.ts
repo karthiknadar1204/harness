@@ -96,8 +96,10 @@ export { immediate, readTransaction } from "./transaction.ts";
 export type { HistoryEntry } from "./transcript.ts";
 export {
   appendGeneration,
+  conversationUsage,
   listUsage,
   readGeneration,
+  readGenerationDigest,
   reconcileUsage,
   suspendGeneration,
 } from "./usage.ts";

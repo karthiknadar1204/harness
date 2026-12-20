@@ -240,6 +240,15 @@ export async function openController({
     return result.events;
   }
 
+  async function activeSession() {
+    sessions.trust();
+    if (!account) return null;
+    const session = await verifiedSession(profile);
+    if (session.account.userId !== account.userId || session.account.origin !== account.origin)
+      throw new ConversationChanged("Account changed. Restart Harness with the original account.");
+    return session;
+  }
+
   return {
     execute,
     sessions,
@@ -265,13 +274,7 @@ export async function openController({
       return result;
     },
     async verifySession() {
-      sessions.trust();
-      if (!account) return;
-      const active = (await verifiedSession(profile)).account;
-      if (active.userId !== account.userId || active.origin !== account.origin)
-        throw new ConversationChanged(
-          "Account changed. Restart Harness with the original account.",
-        );
+      await activeSession();
     },
     inference: () => inference,
     integration(
@@ -314,8 +317,9 @@ export async function openController({
         return true;
       return state.mode === "code" && inference.withContext && regressionRequest.test(input.trim());
     },
-    usage: (state: CommandState, signal: AbortSignal) =>
-      usageReport(db, state.conversationId, provider, signal),
+    async usage(state: CommandState, signal: AbortSignal) {
+      return usageReport(db, state.conversationId, catalogue, await activeSession(), signal);
+    },
     verify(state: CommandState, signal: AbortSignal, ids: readonly string[], test: string | null) {
       const latest = ids[0] ?? readEdit(db, state.conversationId, null, "turn")?.action.id;
       if (!latest) throw new CopyError("No applied edits to verify in this conversation.");

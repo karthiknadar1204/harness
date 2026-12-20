@@ -1,8 +1,9 @@
 import type { Database } from "bun:sqlite";
-import type { Usage } from "@repo/contracts/generations";
-import type { ModelId } from "@repo/contracts/models";
-import { fingerprint } from "@repo/contracts/operations";
+import { type GenerationStatus, type Usage, usageSchema } from "@repo/contracts/generations";
+import { type ModelId, modelIdSchema } from "@repo/contracts/models";
+import { fingerprint, operationKeySchema } from "@repo/contracts/operations";
 import { requireScope } from "@repo/session";
+import { z } from "zod";
 
 export type AssessmentResult = {
   status: "supported" | "skip" | "invalid" | "failed" | "uncertain";
@@ -16,13 +17,69 @@ type Route = {
   revision: number;
 };
 
+export function assessmentCallId(jobId: string, route: Route) {
+  return operationKeySchema.parse(`review-${fingerprint({ jobId, route })}`);
+}
+
+const receiptSchema = z.object({
+  callId: operationKeySchema.optional(),
+  modelId: modelIdSchema,
+  provider: z.enum(["local", "direct", "managed"]),
+  status: z.enum(["started", "supported", "skip", "invalid", "failed", "uncertain"]),
+  usage: usageSchema.nullish(),
+});
+
+export function* assessmentUsage(db: Database, conversationId: string) {
+  requireScope(db, "project");
+  using query = db.prepare<{ assessment: string; updatedAt: number }, [string]>(`
+    SELECT assessment,updated_at AS updatedAt FROM learning_jobs
+    WHERE conversation_id=? AND assessment IS NOT NULL ORDER BY updated_at DESC
+  `);
+  for (const row of query.iterate(conversationId)) {
+    const receipt = receiptSchema.parse(JSON.parse(row.assessment));
+    yield { ...receipt, updatedAt: row.updatedAt };
+  }
+}
+
+export function reconcileAssessmentUsage(
+  db: Database,
+  conversationId: string,
+  receipt: GenerationStatus,
+) {
+  requireScope(db, "project");
+  if (receipt.purpose !== "answer" || receipt.usage?.costUsd == null) return false;
+  return (
+    db.run(
+      `UPDATE learning_jobs
+     SET assessment=json_set(assessment,'$.usage',json(?)),cost_usd=?
+     WHERE conversation_id=? AND json_extract(assessment,'$.provider')='managed'
+       AND json_extract(assessment,'$.status')<>'started'
+       AND json_extract(assessment,'$.callId')=? AND json_extract(assessment,'$.modelId')=?`,
+      [
+        JSON.stringify(receipt.usage),
+        Number(receipt.usage.costUsd),
+        conversationId,
+        receipt.callId,
+        receipt.modelId,
+      ],
+    ).changes === 1
+  );
+}
+
 export function reserveAssessment(db: Database, jobId: string, route: Route) {
   if (!db.inTransaction) throw new Error("Reserve the review with the command.");
   const { provider, modelId, revision } = route;
-  const receipt = { provider, modelId, revision, route: fingerprint(route), status: "started" };
+  const receipt = {
+    callId: assessmentCallId(jobId, route),
+    provider,
+    modelId,
+    revision,
+    route: fingerprint(route),
+    status: "started",
+  };
   const changed = db.run(
-    "UPDATE learning_jobs SET assessment=? WHERE id=? AND status='proposed' AND assessment IS NULL",
-    [JSON.stringify(receipt), jobId],
+    "UPDATE learning_jobs SET assessment=?,updated_at=? WHERE id=? AND status='proposed' AND assessment IS NULL",
+    [JSON.stringify(receipt), Date.now(), jobId],
   ).changes;
   if (!changed)
     throw new Error(

@@ -12,6 +12,7 @@ import { type GenerationRequest, generationRequestSchema } from "@repo/contracts
 import { fingerprint, type OperationKey } from "@repo/contracts/operations";
 import {
   type AssessmentResult,
+  assessmentCallId,
   assessmentInstructions,
   assessmentPacket,
   assessmentStatus,
@@ -101,7 +102,7 @@ export async function assess(options: Options) {
       return failedCommand(key, "Select an available review model with known limits.");
     const route = { provider: provider.kind, modelId, destination, revision };
     const request = generationRequestSchema.parse({
-      callId: `review-${fingerprint({ jobId, route })}`,
+      callId: assessmentCallId(jobId, route),
       modelId,
       mode: "ask",
       purpose: "answer",

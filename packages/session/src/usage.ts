@@ -6,6 +6,7 @@ import {
   generationStatusSchema,
 } from "@repo/contracts/generations";
 import { fingerprint, type OperationKey, type OperationStatus } from "@repo/contracts/operations";
+import { usagePurpose, usagePurposeSchema } from "@repo/contracts/usage";
 import { requireScope } from "./db.ts";
 import type { Connection, GenerationLease } from "./generations.ts";
 import { readIntent } from "./operations.ts";
@@ -25,9 +26,10 @@ type Row = {
   createdAt: number;
   updatedAt: number;
 };
-const projection = `SELECT g.call_id AS callId,g.model_id AS modelId,g.provider,g.connection,g.purpose,g.generation_id AS generationId,
- g.usage,o.status,g.remote_status AS remoteStatus,g.created_at AS createdAt,g.updated_at AS updatedAt
- FROM generations g JOIN operations o ON o.id=g.step_operation`;
+const columns = `g.call_id AS callId,g.model_id AS modelId,g.provider,g.connection,g.purpose,g.generation_id AS generationId,
+ g.usage,o.status,g.remote_status AS remoteStatus,g.created_at AS createdAt,g.updated_at AS updatedAt`;
+const source = "FROM generations g JOIN operations o ON o.id=g.step_operation";
+const projection = `SELECT ${columns} ${source}`;
 function usage(row: Row) {
   const { connection, remoteStatus, ...fields } = row;
   return {
@@ -43,10 +45,25 @@ export function listUsage(db: Database, conversationId: string) {
   requireScope(db, "project");
   return db
     .query<Row, [string]>(
-      `${projection} WHERE g.conversation_id=? ORDER BY g.created_at DESC LIMIT 100`,
+      `${projection} WHERE g.conversation_id=? ORDER BY g.created_at DESC,g.rowid DESC LIMIT 100`,
     )
     .all(conversationId)
     .map(usage);
+}
+
+export function* conversationUsage(db: Database, conversationId: string) {
+  requireScope(db, "project");
+  using query = db.prepare<Row & { activity: string | null }, [string]>(
+    `SELECT ${columns},json_extract(o.intent,'$.activity') AS activity
+     ${source} WHERE g.conversation_id=? ORDER BY g.created_at DESC,g.rowid DESC`,
+  );
+  for (const { activity, ...row } of query.iterate(conversationId)) {
+    const label =
+      activity === null
+        ? usagePurpose(row.callId, row.purpose)
+        : usagePurposeSchema.parse(activity);
+    yield { ...usage(row), activity: label };
+  }
 }
 
 export function readGeneration(db: Database, id: OperationKey) {
@@ -64,6 +81,11 @@ export function readGeneration(db: Database, id: OperationKey) {
       throw new Error("Corrupt generation event.");
     return parsed;
   });
+  return { events, receipt: usage(row), status: row.status, digest: readGenerationDigest(db, id) };
+}
+
+export function readGenerationDigest(db: Database, id: OperationKey) {
+  requireScope(db, "project");
   const step = db
     .query<{ fingerprint: string; intent: string }, [string]>(
       "SELECT o.fingerprint,o.intent FROM operations o JOIN generations g ON g.step_operation=o.id WHERE g.call_id=?",
@@ -77,7 +99,7 @@ export function readGeneration(db: Database, id: OperationKey) {
       : step.fingerprint;
   if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))
     throw new Error("Invalid model request digest.");
-  return { events, receipt: usage(row), status: row.status, digest };
+  return digest;
 }
 
 function finish(

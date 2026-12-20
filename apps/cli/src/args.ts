@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { type ModelId, modelIdSchema } from "@repo/contracts/models";
 import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
+import { type UsageFilter, usageFilterSchema, usageRange } from "@repo/contracts/usage";
 import { localProvider } from "@repo/models/provider";
 import { z } from "zod";
 import type { ProviderAction, ProviderChoice } from "./commands/provider.ts";
@@ -11,6 +12,12 @@ export type ModelsCommand = {
   kind: "models";
   json: boolean;
   source: "offline" | "refresh" | "account";
+};
+
+export type UsageCommand = {
+  kind: "usage";
+  json: boolean;
+  filter: UsageFilter;
 };
 
 export type PreferenceCommand =
@@ -41,6 +48,7 @@ export type QueueCommand = {
 
 export type Command =
   | ModelsCommand
+  | UsageCommand
   | PreferenceCommand
   | QueueCommand
   | ExecCommand
@@ -135,6 +143,32 @@ function rejectDuplicates(tokens: NonNullable<ReturnType<typeof parseArgs>["toke
     if (options.has(token.name)) throw new Error(`Duplicate option --${token.name}.`);
     options.add(token.name);
   }
+}
+
+function parseUsage(args: string[]): Command {
+  const { values, tokens } = parseArgs({
+    args,
+    tokens: true,
+    options: {
+      help: { type: "boolean", short: "h" },
+      json: { type: "boolean" },
+      from: { type: "string" },
+      to: { type: "string" },
+      model: { type: "string" },
+      purpose: { type: "string" },
+    },
+  });
+  if (values.help) return { kind: "help" };
+  rejectDuplicates(tokens);
+  const { help, json, ...params } = values;
+  const filter = usageFilterSchema.safeParse(params);
+  if (!filter.success) throw new Error("Invalid usage filter. Check dates, model ID and purpose.");
+  try {
+    usageRange(filter.data, new Date());
+  } catch {
+    throw new Error("Use an inclusive UTC range of 1 to 366 days.");
+  }
+  return { kind: "usage", json: json ?? false, filter: filter.data };
 }
 
 function parseModels(args: string[]): Command {
@@ -266,6 +300,7 @@ export function parseCommand(args: string[]): Command {
   if (args[0] === "exec") return parseExec(args.slice(1));
   if (args[0] === "provider") return parseProvider(args.slice(1));
   if (args[0] === "models") return parseModels(args.slice(1));
+  if (args[0] === "usage") return parseUsage(args.slice(1));
   if (args[0] === "queue") return parseQueue(args.slice(1));
   const { values, positionals, tokens } = parseArgs({
     args,

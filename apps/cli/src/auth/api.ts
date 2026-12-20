@@ -1,5 +1,6 @@
 import { accountOriginSchema, accountSchema } from "@repo/contracts/account";
 import { managedCatalogueSchema } from "@repo/contracts/models";
+import { type UsageFilter, usageParams, usageReportSchema } from "@repo/contracts/usage";
 import type { z } from "zod";
 import type { SessionToken } from "./credentials.ts";
 
@@ -65,4 +66,20 @@ export async function managedCatalogue(origin: string, token: SessionToken) {
   });
   if (!response.ok) throw new Error(`Failed to load account models (HTTP ${response.status}).`);
   return await readResponse(response, managedCatalogueSchema);
+}
+
+export async function managedUsage(
+  origin: string,
+  token: SessionToken,
+  filter: UsageFilter,
+  signal: AbortSignal,
+) {
+  const url = new URL("/v1/usage/report", origin);
+  url.search = usageParams(filter).toString();
+  const response = await request(url.href, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) throw new Error(`Failed to load account usage (HTTP ${response.status}).`);
+  return readResponse(response, usageReportSchema);
 }

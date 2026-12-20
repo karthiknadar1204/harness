@@ -12,7 +12,9 @@ import { enqueue } from "../src/queue.ts";
 import {
   assessmentStats,
   assessmentStatus,
+  assessmentUsage,
   finishAssessment,
+  reconcileAssessmentUsage,
   reserveAssessment,
 } from "../src/receipts.ts";
 
@@ -202,6 +204,51 @@ test("a model review is reserved once and a stale claim cannot replace its resul
   );
   expect(assessmentStatus(db, jobId, route)).toBe("supported");
   expect(assessmentStats(db)).toEqual({ calls: 1, unknown: 0 });
+  expect([...assessmentUsage(db, f.lesson.conversationId)]).toMatchObject([
+    { callId: `review-${fingerprint({ jobId, route })}`, status: "supported", usage: null },
+  ]);
+  expect([...assessmentUsage(db, crypto.randomUUID())]).toEqual([]);
   expect(lessons(db)).toEqual([f.lesson]);
   expect(reviewStats(db).costUsd).toBe(0);
+});
+
+test("a delayed managed review receipt updates only its conversation and preserves the verdict", async () => {
+  using f = await checkout();
+  const { db, jobId, lesson } = f;
+  const route = {
+    provider: "managed",
+    modelId: modelIdSchema.parse("openai/gpt-5-mini"),
+    revision: 1,
+    destination: "http://127.0.0.1:3000",
+  } as const;
+  const claim = immediate(db, () => reserveAssessment(db, jobId, route));
+  const receipt = {
+    callId: claim.receipt.callId,
+    modelId: route.modelId,
+    purpose: "answer",
+    status: "succeeded",
+    provider: "openai",
+    generationId: "gen-1",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    usage: {
+      inputTokens: 35,
+      outputTokens: 2,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      reasoningTokens: null,
+      costUsd: "0.000021",
+    },
+  } as const;
+  expect(reconcileAssessmentUsage(db, lesson.conversationId, receipt)).toBeFalse();
+  finishAssessment(db, claim, { status: "supported", usage: null });
+  expect(reconcileAssessmentUsage(db, crypto.randomUUID(), receipt)).toBeFalse();
+  expect(assessmentStats(db)).toEqual({ calls: 1, unknown: 1 });
+  expect(reconcileAssessmentUsage(db, lesson.conversationId, receipt)).toBeTrue();
+  expect(reconcileAssessmentUsage(db, lesson.conversationId, receipt)).toBeTrue();
+  expect([...assessmentUsage(db, lesson.conversationId)]).toMatchObject([
+    { status: "supported", usage: receipt.usage },
+  ]);
+  expect(assessmentStats(db)).toEqual({ calls: 1, unknown: 0 });
+  expect(reviewStats(db).costUsd).toBe(Number(receipt.usage.costUsd));
 });
