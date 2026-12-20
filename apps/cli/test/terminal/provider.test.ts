@@ -5,7 +5,7 @@ import { managedProvider } from "@repo/models/provider";
 import { parseCommand } from "../../src/args.ts";
 import { resolveProvider } from "../../src/commands/provider.ts";
 import { executable } from "./fixture.ts";
-import { terminalFixture } from "./pty.ts";
+import { exit, terminalFixture } from "./pty.ts";
 
 const direct = ["--provider", "direct", "--model", "openai/gpt-5-mini"];
 const baseUrl = "http://127.0.0.1:48517/v1";
@@ -162,6 +162,58 @@ test("HARNESS_OPENAI_KEY is used only for direct inference and stays out of stat
   const rejected = cli.status(direct, invalid);
   expect(rejected.code).toBe(1);
   expect(rejected.text).not.toContain("sensitive-input");
+});
+
+test("status separates the catalogue window and context budget across temporary model pins", () => {
+  using cli = providerFixture();
+  const budget = "20582 input including tools · 1536 reserved output";
+  const selected = cli.run(["exec", "--trust-root", cli.repo, "/model mistral/codestral"], "", {});
+  expect(selected.text).toContain(budget);
+  const status = cli.status([], {});
+  expect(status.text).toContain("128,000 tokens · catalogue maximum");
+  expect(status.text).toMatch(/--context +20582 input/);
+  expect(status.text).toContain(budget);
+  expect(status.text).toContain("window 24576 · margin 2458");
+  const env = { HARNESS_OPENAI_KEY: crypto.randomUUID() };
+  const pinned = cli.status([...direct, "--context"], env);
+  expect(pinned.text).toContain("openai/gpt-5-mini · --model");
+  expect(pinned.text).toContain("400,000 tokens · catalogue maximum");
+  expect(pinned.text).toContain(budget);
+  const receipt = cli.status([...direct, "--json"], env);
+  expect(JSON.parse(receipt.text.split("\n")[1] ?? "").model).toMatchObject({
+    source: "explicit",
+    id: "openai/gpt-5-mini",
+  });
+  const unknown = cli.status([...direct.slice(0, -1), "openai/unavailable"], env);
+  expect(unknown.text).toContain("Limits unknown");
+  expect(unknown.text).not.toContain(budget);
+  expect(cli.status([], {}).text).toContain("mistral/codestral · conversation");
+});
+
+test("exec and interactive status use the configured local window for each request budget", () => {
+  using cli = providerFixture();
+  const options = [...local, "--context-window", "8192"];
+  const plain = cli.status(options, {});
+  expect(plain.text).toContain("8,192 local model window");
+  expect(plain.text).toContain("6348 input · 1024 reserved output");
+  expect(plain.text).not.toContain("catalogue maximum");
+  const context = cli.status([...options, "--context"], {});
+  const budget = "5836 input including tools · 1536 reserved output";
+  expect(context.text).toContain(budget);
+  expect(context.text).not.toContain("Plain prompt");
+  expect(cli.status(local, {}).text).toContain("Local limit unknown");
+  const interactive = cli.interactive(
+    cli.repo,
+    [...options, "--context"],
+    [
+      { send: "/status\r" },
+      { expect: "8,192 local model window" },
+      { expect: budget },
+      { expect: "window 8192 · margin 820" },
+      ...exit,
+    ],
+  );
+  expect(interactive.code).toBe(0);
 });
 
 if (process.env.HARNESS_TEST_PROVIDER_VAULT === "1") {

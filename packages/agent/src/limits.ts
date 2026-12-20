@@ -10,6 +10,8 @@ export const limits = {
   outputBytes: 32_768,
   usd: 0.1,
 } as const;
+export const promptLimits = { window: limits.window, outputTokens: 1024 } as const;
+
 export function inferenceBudget() {
   return { steps: 0, actions: 0, bytes: 0, spent: 0, elapsedMs: 0 };
 }

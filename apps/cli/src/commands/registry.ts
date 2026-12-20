@@ -185,9 +185,11 @@ export async function openController({
               if (inference.modelId) {
                 output.modelIssue = null;
                 try {
-                  output.model = inference.kind === "local"
-                    ? null
-                    : selectionReceipt(resolveModel(context, state, inference.modelId, Date.now()));
+                  const explicit =
+                    inference.kind === "local"
+                      ? null
+                      : resolveModel(context, state, inference.modelId, Date.now());
+                  output.model = selectionReceipt(explicit);
                 } catch {
                   output.model = null;
                   output.modelIssue = "Pinned model unavailable.";

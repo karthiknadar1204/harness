@@ -14,7 +14,7 @@ import {
   suspendGeneration,
 } from "@repo/session";
 import { type ModelContext, resolveModel } from "./catalogue.ts";
-import { limits } from "./limits.ts";
+import { promptLimits } from "./limits.ts";
 
 export class ConversationChanged extends Error {}
 
@@ -45,10 +45,7 @@ export async function* runGeneration(options: RunOptions): AsyncGenerator<Genera
     }
   }
   const modelId = selection?.model.id ?? explicit;
-  const capacity = requestLimits(selection, options.localWindow, {
-    window: limits.window,
-    outputTokens: 1024,
-  });
+  const capacity = requestLimits(selection, options.localWindow, promptLimits);
   if (
     !capacity ||
     !contextBudget(capacity.contextWindow, capacity.outputTokens, 0).reserve({

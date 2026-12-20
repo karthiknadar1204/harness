@@ -1,23 +1,25 @@
 import type { ModelSelection } from "@repo/contracts/models";
 
 type Policy = { window: number; outputTokens: number };
+type Selection = Pick<ModelSelection, "budget"> & Partial<Pick<ModelSelection, "model">>;
 
 export function requestLimits(
-  selection: ModelSelection | null,
+  selection: Selection | null,
   localWindow: number | null,
   policy: Policy,
 ) {
-  if (
-    selection &&
-    (!selection.budget || !selection.model.contextWindow || !selection.model.maxOutputTokens)
-  )
-    return null;
-  const modelWindow = selection?.model.contextWindow ?? localWindow;
+  const model = selection?.model;
+  const budget = selection?.budget;
+  if (selection && !budget) return null;
+  if (model && (!model.contextWindow || !model.maxOutputTokens)) return null;
+  const modelWindow =
+    model?.contextWindow ??
+    (budget ? budget.inputTokens + budget.reservedOutputTokens : localWindow);
   const contextWindow = Math.min(policy.window, modelWindow ?? policy.window);
   const outputTokens = Math.min(
     policy.outputTokens,
-    selection?.model.maxOutputTokens ?? policy.outputTokens,
-    selection?.budget?.reservedOutputTokens ?? policy.outputTokens,
+    model?.maxOutputTokens ?? policy.outputTokens,
+    budget?.reservedOutputTokens ?? policy.outputTokens,
     Math.max(1, Math.floor(contextWindow / 4)),
   );
   return { contextWindow, outputTokens };

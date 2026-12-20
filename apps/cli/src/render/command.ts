@@ -1,4 +1,5 @@
-import { disabledReason } from "@repo/agent";
+import { contextLimits, disabledReason, promptLimits } from "@repo/agent";
+import { inputAllowance, requestLimits } from "@repo/context";
 import type { CommandEvents, CommandStatus, ModelChoice } from "@repo/contracts/events";
 import type { GenerationEvent } from "@repo/contracts/generations";
 import type { Controller } from "../commands/registry.ts";
@@ -40,10 +41,41 @@ export function generationError(code: GenerationCode) {
   return generationErrors[code];
 }
 
+function statusLimits(model: CommandStatus["model"], inference: Inference): [string, string][] {
+  const local = inference?.kind === "local";
+  const localWindow = inference?.localWindow ?? null;
+  const selection = local ? null : model;
+  const budget = selection?.budget;
+  if (!local && !budget) return [["Window", "Limits unknown"]];
+  const window = budget
+    ? `${(budget.inputTokens + budget.reservedOutputTokens).toLocaleString("en-US")} tokens · catalogue maximum`
+    : localWindow
+      ? `${localWindow.toLocaleString("en-US")} local model window`
+      : "Local limit unknown · using the Harness cap";
+  const rows: [string, string][] = [["Window", window]];
+  const context = requestLimits(selection, localWindow, contextLimits);
+  if (context) {
+    const { contextWindow, outputTokens } = context;
+    const { margin, inputLimit } = inputAllowance(contextWindow, outputTokens, 0);
+    rows.push(
+      ["--context", `${inputLimit} input including tools · ${outputTokens} reserved output`],
+      ["Context cap", `window ${contextWindow} · margin ${margin}`],
+    );
+  }
+  if (inference && !inference.withContext) {
+    const plain = requestLimits(selection, localWindow, promptLimits);
+    if (plain) {
+      const { inputLimit } = inputAllowance(plain.contextWindow, plain.outputTokens, 0);
+      rows.push(["Plain prompt", `${inputLimit} input · ${plain.outputTokens} reserved output`]);
+    }
+  }
+  return rows;
+}
+
 export function renderStatus(status: CommandStatus, inference: Inference) {
   const { model, catalogue } = status;
   const pinned = inference?.modelId;
-  const budget = pinned && model?.id !== pinned ? null : model?.budget;
+  const selected = pinned && model?.id !== pinned ? null : model;
   const modelName = pinned
     ? `${pinned} · --model`
     : model
@@ -59,14 +91,7 @@ export function renderStatus(status: CommandStatus, inference: Inference) {
     ["Conversation", status.conversationId],
     ["Mode", modeLabel(status.mode)],
     ["Model", modelName],
-    [
-      "Context",
-      inference?.localWindow
-        ? `${inference.localWindow.toLocaleString("en-US")} local model window`
-        : budget
-          ? `${budget.inputTokens.toLocaleString("en-US")} input · ${budget.reservedOutputTokens.toLocaleString("en-US")} reserved output tokens`
-          : "Limits unknown",
-    ],
+    ...statusLimits(selected, inference),
     [
       "Catalogue",
       `${catalogue.count} models · ${catalogue.source} · age ${ageLabel(catalogue.ageMs)}`,
