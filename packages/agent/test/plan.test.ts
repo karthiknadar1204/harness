@@ -39,6 +39,10 @@ test("a shorter fence, a different marker or a code label cannot end an example"
   }
 });
 
-test("a longer matching fence restores normal parsing", () => {
-  expect(() => requirePlan(["~~~ts", "sample", "~~~~", plan].join("\n"))).not.toThrow();
+test("equal and longer matching fences restore normal parsing", () => {
+  for (const fence of ["````", "~~~~"]) {
+    for (const closer of [fence, fence + fence.charAt(0)]) {
+      expect(() => requirePlan([fence, "sample", closer, plan].join("\n"))).not.toThrow();
+    }
+  }
 });
