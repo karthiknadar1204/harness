@@ -159,6 +159,7 @@ test("an interrupted push is checked against the real remote before a fresh retr
     text: `Committed ${first} on feature/pay.`,
   });
   const pending = await t.push();
+  const reviewedHead = t.run("rev-parse", "HEAD");
   const lock = join(t.remote, "refs/heads/feature/pay.lock");
   mkdirSync(join(t.remote, "refs/heads/feature"));
   writeFileSync(lock, "", { flag: "wx" });
@@ -167,7 +168,13 @@ test("an interrupted push is checked against the real remote before a fresh retr
   expect(t.origin("rev-parse", "--revs-only", "HEAD")).toBe("");
   rmSync(lock);
   const retry = await t.push();
-  expect((await retry.run(crypto.randomUUID(), t.signal)).status).toBe("completed");
-  expect((await t.inspect(pending.recovery)).status).toBe("completed");
+  expect(retry.recovery).toBe(pending.recovery);
+  const result = await retry.run(crypto.randomUUID(), t.signal);
+  const remoteHead = t.origin("rev-parse", "--revs-only", "refs/heads/feature/pay");
+  expect({ result, remoteHead }).toMatchObject({
+    result: { status: "completed" },
+    remoteHead: reviewedHead,
+  });
+  expect(await t.inspect(pending.recovery)).toEqual(result);
   expect(t.origin("rev-list", "--count", "HEAD")).toBe("2");
 }, 30000);
