@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { migrateAccounts } from "@repo/account-db/migrations";
+import { Hono } from "hono";
 import { chromium } from "playwright";
 import { createApp } from "../src/app.ts";
 import { listen } from "../src/listen.ts";
@@ -70,7 +71,26 @@ async function startDevices(cleanup: Cleanup, generation: GenerationConfig | nul
     },
   });
   const response = holdPreferenceResponse(app);
-  api = listen(response.app, 3001);
+  const router = new Hono();
+  let interrupt = false;
+  let stopped: Promise<void> | undefined;
+  router.use("/v1/history/:id", async (c, next) => {
+    await next();
+    if (interrupt && c.req.method === "PUT" && c.res.ok) {
+      interrupt = false;
+      stopped = api?.stop(true);
+    }
+  });
+  router.route("/", response.app);
+  api = listen(router, 3001);
+  async function loseUploadResponse(run: () => Promise<void>) {
+    interrupt = true;
+    await run();
+    if (!stopped || interrupt) throw new Error("Expected an interrupted upload.");
+    await stopped;
+    stopped = undefined;
+    api = listen(router, 3001);
+  }
   const terminal = await createTerminal(origin);
   cleanup.unshift(terminal.close);
   const browser = await chromium.launch();
@@ -87,7 +107,7 @@ async function startDevices(cleanup: Cleanup, generation: GenerationConfig | nul
   const otherPage = await browser.newPage({ baseURL: origin });
   otherPage.setDefaultTimeout(8_000);
   await otherPage.context().addCookies(other.cookies);
-  return { db, stopWebsite, page, otherPage, terminal, login, other, response };
+  return { db, stopWebsite, page, otherPage, terminal, login, other, response, loseUploadResponse };
 }
 
 type Scenario = (
