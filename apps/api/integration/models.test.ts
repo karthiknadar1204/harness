@@ -1,11 +1,17 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { migrateAccounts } from "@repo/account-db/migrations";
 import { managedCatalogueSchema, modelIdSchema } from "@repo/contracts/models";
+import { fingerprint } from "@repo/contracts/operations";
 import type { ModelPolicy } from "@repo/models";
-import { bundledCatalogue } from "@repo/models/catalogue";
+import { bundledCatalogue, cacheDirectory, readCatalogue } from "@repo/models/catalogue";
 import { z } from "zod";
 import { createApp } from "../src/app.ts";
 import { listen } from "../src/listen.ts";
+import { modelRoutes } from "../src/routes/models.ts";
+import { createModelDirectory } from "../src/services/models.ts";
 import { testAccounts } from "../testing/accounts.ts";
 import { createTestDatabase } from "../testing/database.ts";
 
@@ -109,6 +115,53 @@ test("policy checks stay scoped to the verified account, service and mode", asyn
     expect(isolated.entry.availability.ask.status).toBe("unknown");
   } finally {
     await separate.stop(true);
+  }
+});
+
+test("cached listings retire a model when preference and generation checks stop accepting it", async () => {
+  const { user, headers } = await signIn("retirement");
+  accounts.set(user.id, new Map([[candidate, eligible]]));
+  const directory = createModelDirectory({ catalogue: "gateway", accounts, allowedModels: null });
+  const routes = modelRoutes(auth, directory);
+  async function availability() {
+    const response = await routes.request("/models", { headers });
+    expect(response.status).toBe(200);
+    const listing = managedCatalogueSchema.parse(await response.json());
+    expect(listing.source).toBe("cache");
+    return listing.availability.get(candidate);
+  }
+  const entry = bundledCatalogue().models.find((model) => model.id === candidate);
+  if (!entry) throw new Error("Expected the bundled candidate.");
+  const previous = process.env.XDG_CACHE_HOME;
+  const home = await mkdtemp(join(tmpdir(), "harness-models-"));
+  try {
+    process.env.XDG_CACHE_HOME = home;
+    const cache = join(cacheDirectory(), "models-v1");
+    await mkdir(cache, { recursive: true, mode: 0o700 });
+    const fetchedAt = Date.now();
+    const deprecatedAt = fetchedAt + 1_000;
+    const models = [{ ...entry, deprecatedAt }];
+    const revision = fingerprint(models);
+    await writeFile(
+      join(cache, `${fetchedAt}-${revision}.json`),
+      JSON.stringify({ version: 1, models, revision, fetchedAt }),
+      { mode: 0o600 },
+    );
+    expect((await readCatalogue(cacheDirectory())).source).toBe("cache");
+    expect((await availability())?.ask.status).toBe("available");
+    const preference = await directory.preparePreference(user.id, candidate);
+    expect(preference()).toBe("available");
+    expect(await directory.generationModel(user.id, candidate, "ask")).not.toBeNull();
+
+    await Bun.sleep(new Date(deprecatedAt + 1));
+    expect(preference()).toBe("unavailable");
+    expect(await directory.generationModel(user.id, candidate, "ask")).toBeNull();
+    const retired = { status: "unavailable", reason: "model_retired" } as const;
+    expect(await availability()).toEqual({ ask: retired, plan: retired, code: retired });
+  } finally {
+    if (previous === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = previous;
+    await rm(home, { recursive: true, force: true });
   }
 });
 

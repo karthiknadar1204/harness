@@ -110,12 +110,17 @@ export function createModelDirectory(options: ModelOptions) {
     }
 
     const models = annotate(catalogue, options.accounts.get(userId), allowed, now);
+    let expiresAt = now + privateTtl;
+    for (const { deprecatedAt } of models) {
+      if (deprecatedAt !== null && deprecatedAt > now && deprecatedAt < expiresAt)
+        expiresAt = deprecatedAt;
+    }
     cache.delete(userId);
     if (cache.size >= maxAccounts) {
       const oldest = cache.keys().next();
       if (!oldest.done) cache.delete(oldest.value);
     }
-    cache.set(userId, { revision: catalogue.revision, expiresAt: now + privateTtl, models });
+    cache.set(userId, { revision: catalogue.revision, expiresAt, models });
     return { ...catalogue, source, models };
   }
 
