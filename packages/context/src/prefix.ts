@@ -7,7 +7,7 @@ import type { Manifest } from "./manifest.ts";
 export function prefix(input: ContextInput, manifest: Manifest) {
   const { workspace, cwd, mode, prompt, actions, plan, continuity, reference } = input;
   const { budget } = manifest;
-  const system = instructions(mode, actions.length > 0, input.format);
+  const system = instructions(mode, actions.length > 0, input.format, prompt);
   if (input.correction) system.content += `\n${input.correction}`;
   const user: Item = { role: "user", content: filterSecrets(prompt), source: "prompt" };
   if (!user.content.trim() || !user.content.isWellFormed() || user.content.includes("\0"))

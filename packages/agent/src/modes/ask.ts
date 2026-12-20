@@ -9,6 +9,7 @@ import {
 import { z } from "zod";
 import type { AgentMode } from "../types.ts";
 import { requirePlan } from "./plan.ts";
+import { type ReviewQuote, reviewAnswer, verifyQuotes } from "./review.ts";
 
 const lineNumber = /#L?\d+\b|\b(?:lines?\s*(?:[:#]\s*)?|L)\d+\b/iu;
 const fileLocation = /[\p{L}_./-]:\d+|\.[\w-]+\s*(?:\(\d+,\s*\d+\)|:\s*\d+)/iu;
@@ -36,6 +37,10 @@ const responseSchema = z.union([
 
 export function parseManagedResponse(text: string, mode: AgentMode, format: InspectionFormat) {
   const { result } = inspectionFormats[format].parse(JSON.parse(text));
+  if ("findings" in result) {
+    if (mode !== "ask") throw new Error("Unexpected review.");
+    return reviewAnswer(result);
+  }
   if (!("changes" in result)) return validateResponse(result, mode);
   if (mode !== "plan") throw new Error("Unexpected plan.");
   const answer = [
@@ -51,16 +56,31 @@ export function parseManagedResponse(text: string, mode: AgentMode, format: Insp
   return validateResponse({ answer, references: result.references }, mode);
 }
 
-export function parseResponse(text: string, mode: AgentMode) {
+function localResponse(text: string): unknown {
   const body = text.trim();
   const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(body);
-  let value: unknown;
   try {
-    value = JSON.parse(fenced?.[1] ?? body);
+    return JSON.parse(fenced?.[1] ?? body);
   } catch {
     throw new Error("Expected a complete JSON response.");
   }
-  return validateResponse(value, mode);
+}
+
+export function parseResponse(text: string, mode: AgentMode) {
+  return validateResponse(localResponse(text), mode);
+}
+
+export function parseInspection(
+  text: string,
+  mode: AgentMode,
+  format: InspectionFormat | null,
+  review: boolean,
+): ReturnType<typeof parseResponse> & { quotes?: ReviewQuote[] } {
+  if (format) return parseManagedResponse(text, mode, format);
+  if (!review) return parseResponse(text, mode);
+  const { result } = inspectionFormats["review-or-inspect"].parse({ result: localResponse(text) });
+  if ("findings" in result) return reviewAnswer(result);
+  return validateResponse(result, mode);
 }
 
 function validateResponse(value: unknown, mode: AgentMode) {
@@ -76,8 +96,9 @@ function validateResponse(value: unknown, mode: AgentMode) {
 
 export function verifiedAnswer(
   workspace: ToolWorkspace,
-  response: z.infer<typeof answerSchema>,
+  { quotes, ...response }: z.infer<typeof answerSchema> & { quotes?: ReviewQuote[] },
   files: readonly Evidence[],
+  question?: string,
 ) {
   const result = answerSchema.safeParse(response);
   if (!result.success) throw new Error("Invalid answer or citations.");
@@ -93,8 +114,10 @@ export function verifiedAnswer(
     if (!current) throw new Error("The cited range is missing or has changed.");
     citations.set(`${path}:${start}-${end}`, { path, start, end, version: current.version });
   }
+  const cited = [...citations.values()];
+  if (quotes) verifyQuotes(workspace, cited, quotes, question ?? "");
   return {
     text: [result.data.answer, "", "References", ...citations.keys()].join("\n"),
-    files: [...citations.values()],
+    files: cited,
   };
 }

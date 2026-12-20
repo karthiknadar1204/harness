@@ -2,27 +2,38 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildContext, ContextLimitError, createRetrieval, inputAllowance } from "@repo/context";
+import {
+  buildContext,
+  ContextLimitError,
+  createRetrieval,
+  inputAllowance,
+  verifyReview,
+} from "@repo/context";
 import type { MemoryUse } from "@repo/contracts/learning";
 import { modelIdSchema } from "@repo/contracts/models";
-import { fingerprint, operationKeySchema } from "@repo/contracts/operations";
+import { fingerprint, type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import { decide, propose } from "@repo/memory";
 import { bundledCatalogue } from "@repo/models/catalogue";
 import { localProvider } from "@repo/models/provider";
 import {
+  type Attempt,
+  appendGeneration,
   beginContext,
+  beginGeneration,
+  contextHistory,
   finishContext,
   historyRecord,
   lastContext,
+  listUsage,
   openJournal,
   readCommandState,
   readSummary,
   recordContextStep,
 } from "@repo/session";
-import { inspectWorkspace } from "@repo/tools";
+import { inspectionSchema, inspectWorkspace } from "@repo/tools";
 import { projectVersion, workspaceIdentity } from "@repo/workspace";
 import { buildStepContext, prepareHistory } from "../src/continuity.ts";
-import { inferenceBudget } from "../src/limits.ts";
+import { inferenceBudget, limits } from "../src/limits.ts";
 import { runContext } from "../src/loop.ts";
 import { recall } from "../src/recall.ts";
 
@@ -123,7 +134,35 @@ async function project() {
     };
     return { options, input };
   }
+  function ask(prompt: string, key: OperationKey, localWindow: number | null) {
+    const modelId = modelIdSchema.parse("local/large");
+    return {
+      db,
+      workspace,
+      prompt,
+      key,
+      modelId,
+      localWindow,
+      signal,
+      scope: projectScope,
+      state: readCommandState(db),
+      explicit: modelId,
+      selection: null,
+      context: {
+        catalogue: bundledCatalogue(),
+        source: "bundled",
+        profileModel: null,
+        access: { kind: "local" },
+      },
+      provider: localProvider(scope.destination),
+      destination: scope.destination,
+      budget: inferenceBudget(),
+      cwd: root,
+      retrieval: createRetrieval(workspace),
+    } satisfies Parameters<typeof runContext>[0];
+  }
   return {
+    ask,
     scope,
     projectScope,
     db,
@@ -137,6 +176,115 @@ async function project() {
     },
   };
 }
+
+test.each([2, 3])(
+  "Ask reviews publish only the checked result with %i steps left",
+  async (remaining) => {
+    using p = await project();
+    const { db, workspace, scope } = p;
+    const key = operationKeySchema.parse("review");
+    const prompt = "Review the divisor in price.ts.";
+    const input = p.ask(prompt, key, windowSize);
+    input.budget.steps = limits.steps - remaining;
+    const stream = runContext(input);
+    const start = await stream.next();
+    expect(start.value).toMatchObject({ type: "start", callId: key });
+    const turn = db
+      .query<Attempt, [string]>(
+        "SELECT id, attempt, lease_token AS token FROM operations WHERE kind='turn' AND request_key=?",
+      )
+      .get(key);
+    if (!turn) throw new Error("Missing review turn.");
+    const { signal, cwd, modelId, state } = input;
+    const retrieval = await input.retrieval.map(cwd, prompt, signal);
+    const reference = { path: "price.ts", start: 1, end: 1 };
+    const action = inspectionSchema.parse({ tool: "read", ...reference });
+    const result = await inspectWorkspace(workspace, action, signal);
+    const replies = [
+      { actions: [action] },
+      { summary: "The divisor is one hundred.", findings: [], references: [reference] },
+      { summary: "The divisor is ten.", findings: [], references: [reference] },
+    ];
+    for (const [offset, reply] of replies.slice(0, remaining).entries()) {
+      const position = offset + 1;
+      const callId = operationKeySchema.parse(`context-${fingerprint({ key, position })}`);
+      const { messages } = await buildContext({
+        workspace,
+        cwd,
+        prompt,
+        retrieval,
+        signal,
+        outputTokens,
+        mode: state.mode,
+        contextWindow: windowSize,
+        history: [],
+        plan: null,
+        actions: offset === 0 ? [] : [{ action, result }],
+        ...(position === 3 ? { correction: verifyReview } : {}),
+      });
+      const generation = beginGeneration(db, {
+        ...input,
+        connection: "local",
+        key: callId,
+        parent: { turn, position },
+        request: {
+          callId,
+          modelId,
+          messages,
+          mode: state.mode,
+          purpose: "context",
+          maxOutputTokens: outputTokens,
+          tools: false,
+        },
+      });
+      if (generation.kind !== "created") throw new Error(generation.kind);
+      const { lease } = generation;
+      appendGeneration(db, lease, { type: "start", callId, seq: 1 });
+      appendGeneration(db, lease, { type: "text", callId, seq: 2, text: JSON.stringify(reply) });
+      appendGeneration(db, lease, {
+        type: "finish",
+        callId,
+        seq: 3,
+        reason: "stop",
+        usage: {
+          inputTokens: 120,
+          outputTokens: 20,
+          cacheReadTokens: null,
+          cacheWriteTokens: null,
+          reasoningTokens: null,
+          costUsd: "0.001",
+        },
+      });
+    }
+    const events = await Array.fromAsync(stream);
+    expect(JSON.stringify(events)).not.toContain("one hundred");
+    if (remaining === 3) {
+      expect(events[0]).toMatchObject({
+        type: "text",
+        text: expect.stringContaining("divisor is ten"),
+      });
+      expect(events.at(-1)).toMatchObject({
+        type: "finish",
+        usage: { inputTokens: 360, outputTokens: 60, costUsd: "0.003000000000000000" },
+      });
+    } else {
+      expect(events).toEqual([{ type: "error", code: "limit", callId: key, seq: 2 }]);
+    }
+    expect(input.budget).toMatchObject({
+      steps: limits.steps,
+      actions: 1,
+      spent: remaining * 0.001,
+    });
+    const charges = listUsage(db, scope.conversationId);
+    expect(charges).toHaveLength(remaining);
+    expect(lastContext(db, scope.conversationId)?.steps).toHaveLength(remaining);
+    expect(JSON.stringify(contextHistory(db, scope))).not.toContain("one hundred");
+    const replay = p.ask(prompt, key, windowSize);
+    expect(await Array.fromAsync(runContext(replay))).toEqual([start.value, ...events]);
+    expect(replay.budget).toEqual(inferenceBudget());
+    expect(listUsage(db, scope.conversationId)).toEqual(charges);
+  },
+);
 
 test("a smaller window compacts at the turn boundary and invalidates stale answers on the next inspection", async () => {
   using p = await project();
@@ -367,34 +515,7 @@ test("a retry returns stale after a lesson is withdrawn without replaying the ol
   expect(memory).toHaveLength(1);
   await p.complete(prompt, "Saved answer quoting the lesson", memory);
   const key = operationKeySchema.parse(lastContext(db, scope.conversationId)?.key);
-  const modelId = modelIdSchema.parse("local/large");
-  const retry = () =>
-    Array.fromAsync(
-      runContext({
-        db,
-        workspace,
-        scope: projectScope,
-        prompt,
-        key,
-        state: readCommandState(db),
-        modelId,
-        explicit: modelId,
-        selection: null,
-        localWindow: null,
-        context: {
-          catalogue: bundledCatalogue(),
-          source: "bundled",
-          profileModel: null,
-          access: { kind: "local" },
-        },
-        provider: localProvider(scope.destination),
-        destination: scope.destination,
-        budget: inferenceBudget(),
-        signal: AbortSignal.timeout(3000),
-        cwd: workspace.root,
-        retrieval: createRetrieval(workspace),
-      }),
-    );
+  const retry = () => Array.fromAsync(runContext(p.ask(prompt, key, null)));
   expect(JSON.stringify(await retry())).toContain("Saved answer quoting");
   decide(db, workspace, lesson.id, {
     kind: "delete",

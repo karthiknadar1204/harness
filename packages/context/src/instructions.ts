@@ -3,6 +3,7 @@ import { filterSecrets } from "@repo/policy";
 import { type Inspection, source, type ToolWorkspace } from "@repo/tools";
 import { instructionPaths } from "@repo/workspace";
 import type { Item } from "./budget.ts";
+import { reviewInstructions, reviewRequest } from "./review.ts";
 import { readableTarget } from "./scope.ts";
 import { skillDescription } from "./skills.ts";
 
@@ -28,15 +29,17 @@ const examples = [
 ] satisfies Inspection[];
 
 export function finalResponse(format: GenerationRequest["format"]) {
-  return format === "answer" || format === "plan" || format === "code";
+  return format === "answer" || format === "plan" || format === "code" || format === "review";
 }
 
 export function instructions(
   mode: GenerationRequest["mode"],
   inspected: boolean,
   format: GenerationRequest["format"],
+  prompt: string,
 ): Item {
   const plan = mode === "plan" && format !== undefined;
+  const review = mode === "ask" && reviewRequest(prompt);
   const final = finalResponse(format);
   const content = [
     plan
@@ -53,11 +56,13 @@ export function instructions(
           ...examples.map((action) => JSON.stringify(action)),
         ]),
     "Use root-relative paths, 1-based lines and columns, inclusive ranges and literal case-sensitive search. Maps and TypeScript locations are candidates only. Read source before citing or editing. Trace callers and matching tests. Partial results cannot establish absence.",
-    plan
-      ? "When ready, fill all four plan fields with nonempty text and give references."
-      : mode === "code"
-        ? codeAnswer
-        : 'Once supported by evidence, return {"answer":"...","references":[{"path":"relative/file","start":1,"end":3}]}.',
+    review
+      ? reviewInstructions
+      : plan
+        ? "When ready, fill all four plan fields with nonempty text and give references."
+        : mode === "code"
+          ? codeAnswer
+          : 'Once supported by evidence, return {"answer":"...","references":[{"path":"relative/file","start":1,"end":3}]}.',
     "Give 1–12 references within result.ranges only. Never use columns as lines. No citations or line numbers in prose. Never invent paths or ranges.",
     final
       ? "Inspection is complete. Give the final response using the evidence already supplied."

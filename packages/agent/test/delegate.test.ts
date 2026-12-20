@@ -121,7 +121,7 @@ test("the whole pair is checked before dispatch, including the second source and
 
 async function replayInvestigations(
   input: Awaited<ReturnType<typeof project>>["input"],
-  entries: { index: number; text: string }[],
+  entries: { index: number; text: string; draft?: string; reason?: "length" }[],
 ) {
   const { db, workspace, signal, prompt, localWindow, state } = input;
   const run = beginContext(db, { ...input, connection: "local", cwd: "" });
@@ -138,6 +138,7 @@ async function replayInvestigations(
       outputTokens: limits.outputTokens / requests.length,
       managed: false,
       correction: offset >= requests.length,
+      ...(entry.draft ? { draft: entry.draft } : {}),
       signal,
     });
     const generation = beginGeneration(db, delegationInput(input, run.turn, offset + 1, handoff));
@@ -150,7 +151,7 @@ async function replayInvestigations(
       type: "finish",
       callId,
       seq: 3,
-      reason: "stop",
+      reason: entry.reason ?? "stop",
       usage: {
         inputTokens: 120,
         outputTokens: 20,
@@ -175,6 +176,100 @@ async function replayInvestigations(
 function answer(path: string, answer: string) {
   return JSON.stringify({ answer, references: [{ path, start: 1, end: 1 }] });
 }
+
+function review(summary: string) {
+  return JSON.stringify({
+    summary,
+    findings: [],
+    references: [{ path: "price.ts", start: 1, end: 1 }],
+  });
+}
+
+const pair =
+  "/delegate price.ts:1-1 Review the conversion for bugs. | fee.ts:1-1 How much is delivery?";
+
+test("a truncated review consumes its call and only its complete correction can appear", async () => {
+  using p = await project();
+  const input = { ...p.input, prompt: pair };
+  const result = await replayInvestigations(input, [
+    { index: 0, text: '{"summary":"Unsupported', reason: "length" },
+    { index: 1, text: answer("fee.ts", "Delivery costs 499.") },
+    { index: 0, text: review("100 cents is one dollar.") },
+  ]);
+  if ("error" in result) throw new Error(result.error);
+  const output = result.events[1];
+  if (output?.type !== "text") throw new Error("Missing investigation.");
+  expect(output.text).not.toContain("Unsupported");
+  expect(output.text).toContain("one dollar");
+  expect(output.text).toContain("Delivery costs 499.");
+  expect(p.usage()).toHaveLength(3);
+});
+
+test("a well-formed but wrong review is withheld until an independent check against the same read", async () => {
+  using p = await project();
+  const claim = "The conversion multiplies cents by one hundred.";
+  const input = { ...p.input, prompt: pair };
+  const result = await replayInvestigations(input, [
+    { index: 0, text: review(claim) },
+    { index: 1, text: answer("fee.ts", "Delivery costs 499.") },
+    {
+      index: 0,
+      draft: `Source analysis · No defect established\n${claim}\n\nReferences\nprice.ts:1-1`,
+      text: review("For 100 cents, division by 100 gives one dollar."),
+    },
+  ]);
+  if ("error" in result) throw new Error(result.error);
+  const output = result.events[1];
+  if (output?.type !== "text") throw new Error("Missing investigation.");
+  expect(output.text).not.toContain(claim);
+  expect(output.text).toContain("one dollar");
+  expect(output.text).toContain("Delivery costs 499.");
+  expect(input.budget).toMatchObject({ steps: 3, actions: 3, spent: 0.003 });
+  expect(p.usage()).toHaveLength(3);
+  writeFileSync(
+    join(p.root, "price.ts"),
+    "export function dollars(cents:number) {return cents / 10;}",
+  );
+  const stale = await Array.fromAsync(runContext(input));
+  expect(stale.at(-1)).toMatchObject({ type: "error", code: "stale" });
+  expect(p.usage()).toHaveLength(3);
+});
+
+test("a first review is never published on an exhausted verification budget", async () => {
+  using p = await project();
+  p.input.budget.steps = limits.steps - 2;
+  const result = await replayInvestigations({ ...p.input, prompt: pair }, [
+    { index: 0, text: review("The conversion multiplies cents by one hundred.") },
+    { index: 1, text: answer("fee.ts", "Delivery costs 499.") },
+  ]);
+  if ("error" in result) throw new Error(result.error);
+  expect(result.files.map(({ path }) => path)).toEqual(["fee.ts"]);
+  expect(p.input.budget.steps).toBe(limits.steps);
+  expect(p.usage()).toHaveLength(2);
+});
+
+test("a cited assertion alone cannot establish a bug and only that review is retried", async () => {
+  using p = await project();
+  const input = { ...p.input, prompt: pair };
+  const result = await replayInvestigations(input, [
+    { index: 0, text: answer("price.ts", "The conversion multiplies cents by one hundred.") },
+    { index: 1, text: answer("fee.ts", "Delivery costs 499.") },
+    { index: 0, text: review("For 150 cents the divisor gives 1.5 dollars.") },
+  ]);
+  if ("error" in result) throw new Error(result.error);
+  const output = result.events[1];
+  if (output?.type !== "text") throw new Error("Missing investigation.");
+  expect(output.text).not.toContain("multiplies");
+  expect(output.text).toContain("No defect established");
+  expect(output.text).toContain("1.5 dollars");
+  expect(output.text).toContain("Delivery costs 499.");
+  expect(result.events.at(-1)).toMatchObject({
+    type: "finish",
+    usage: { inputTokens: 360, outputTokens: 60, costUsd: "0.003000000000000000" },
+  });
+  expect(input.budget).toMatchObject({ steps: 3, actions: 3 });
+  expect(p.usage()).toHaveLength(3);
+});
 
 test("a fully filtered answer gets one new call and usage includes the failed answer", async () => {
   using p = await project();

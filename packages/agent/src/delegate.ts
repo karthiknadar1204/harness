@@ -16,7 +16,7 @@ import {
 import { type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { projectVersion } from "@repo/workspace";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
-import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
+import { parseInspection, verifiedAnswer } from "./modes/ask.ts";
 import { type RunOptions, streamCall } from "./run.ts";
 
 export const delegateRequest = /^\/delegate(?:\s|$)/;
@@ -33,6 +33,7 @@ type Completed = { finding: Finding | null; usage: Usage };
 type Investigation = {
   request: Parameters<typeof buildHandoff>[0]["investigation"];
   finding: Finding | null;
+  draft?: string;
 };
 
 type Child = {
@@ -47,20 +48,19 @@ type Child = {
 
 function validateFinding(
   workspace: ToolWorkspace,
-  file: Handoff["file"],
+  { file, format }: Handoff,
   raw: string,
   managed: boolean,
+  question: string,
 ): Finding | Failure | null {
   if (!verifyEvidence(workspace, file)) return { error: "stale" };
   try {
-    const response = managed
-      ? parseManagedResponse(raw, "ask", "answer")
-      : parseResponse(raw, "ask");
+    const response = parseInspection(raw, "ask", managed ? format : null, format === "review");
     if (!("answer" in response)) return { error: "denied" };
     const answer = filterSecrets(response.answer);
     if (answer.includes("[REDACTED]") && !/[\p{L}\p{N}]/u.test(answer.replaceAll("[REDACTED]", "")))
       return null;
-    const verified = verifiedAnswer(workspace, { ...response, answer }, [file]);
+    const verified = verifiedAnswer(workspace, { ...response, answer }, [file], question);
     return { ...verified, text: filterSecrets(verified.text) };
   } catch {
     return null;
@@ -92,7 +92,7 @@ export function delegationInput(
       messages: handoff.messages,
       maxOutputTokens: handoff.budget.output,
       tools: false,
-      ...(provider.kind === "managed" ? { format: "answer" } : {}),
+      ...(provider.kind === "managed" ? { format: handoff.format } : {}),
     }),
   };
 }
@@ -100,7 +100,7 @@ export function delegationInput(
 async function investigate(input: Options, child: Child): Promise<Completed | Failure> {
   const { db, provider, modelId, budget, workspace } = input;
   const { turn, version, position, handoff, cost, outputBytes } = child;
-  const { budget: report, manifest, decisions, action, result, file } = handoff;
+  const { budget: report, manifest, decisions, action, result } = handoff;
   const generation = delegationInput(input, turn, position, handoff);
   const { callId } = generation.request;
   const cancel = new AbortController();
@@ -110,6 +110,7 @@ async function investigate(input: Options, child: Child): Promise<Completed | Fa
   let error: Failure["error"] | null = null;
   let bytes = 0;
   let usage: Usage | null = null;
+  let truncated = false;
   try {
     for await (const event of stream) {
       if (event.type === "error") return { error: error ?? event.code };
@@ -124,7 +125,9 @@ async function investigate(input: Options, child: Child): Promise<Completed | Fa
       if (event.type === "finish") {
         usage = event.usage;
         if (usage.costUsd !== null) budget.spent += Number(usage.costUsd) - cost;
-        if (event.reason !== "stop" || (usage.outputTokens ?? 0) > report.output) error = "limit";
+        truncated = event.reason === "length" && handoff.format === "review";
+        if ((!truncated && event.reason !== "stop") || (usage.outputTokens ?? 0) > report.output)
+          error = "limit";
       }
       if (error) cancel.abort();
     }
@@ -141,7 +144,14 @@ async function investigate(input: Options, child: Child): Promise<Completed | Fa
   }
   if (error) return { error };
   if (!usage) return { error: "uncertain" };
-  const finding = validateFinding(workspace, file, raw, provider.kind === "managed");
+  if (truncated) return { finding: null, usage };
+  const finding = validateFinding(
+    workspace,
+    handoff,
+    raw,
+    provider.kind === "managed",
+    child.task.request.question,
+  );
   if (finding && "error" in finding) return finding;
   return { finding, usage };
 }
@@ -188,6 +198,7 @@ export async function delegate(
         outputTokens,
         managed: provider.kind === "managed",
         correction,
+        ...(task.draft ? { draft: task.draft } : {}),
         signal,
       }).catch((error: unknown) => {
         signal.throwIfAborted();
@@ -217,7 +228,9 @@ export async function delegate(
       children.map(async (child) => {
         const result = await investigate(input, child);
         if ("error" in result) return result;
-        child.task.finding = result.finding;
+        if (!correction && child.handoff.format === "review" && result.finding)
+          child.task.draft = result.finding.text;
+        else child.task.finding = result.finding;
         calls.push(result.usage);
       }),
     );

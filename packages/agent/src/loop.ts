@@ -5,8 +5,10 @@ import {
   inputAllowance,
   type ProjectRetrieval,
   requestLimits,
+  reviewRequest,
   selectSkill,
   skillRequest,
+  verifyReview,
 } from "@repo/context";
 import {
   type GenerationEvent,
@@ -32,7 +34,7 @@ import { ProjectChanged, projectVersion } from "@repo/workspace";
 import { buildStepContext, prepareHistory } from "./continuity.ts";
 import { delegate, delegateRequest } from "./delegate.ts";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
-import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
+import { parseInspection, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
 import {
   regressionEdit,
@@ -171,8 +173,10 @@ function responseFormat(
   mode: Options["state"]["mode"],
   hasEvidence: boolean,
   final: boolean,
+  review: boolean,
 ): InspectionFormat {
   if (!hasEvidence) return "inspect";
+  if (review) return final ? "review" : "review-or-inspect";
   if (mode === "plan") return final ? "plan" : "plan-or-inspect";
   if (mode === "code") return final ? "code" : "code-or-inspect";
   return final ? "answer" : "decide";
@@ -233,6 +237,8 @@ async function inspectTurn(
       : recall(db, workspace, input.scope, question.prompt);
   };
   const actions: ContextInput["actions"] = [];
+  const review = mode === "ask" && reviewRequest(question.prompt);
+  let checkingReview = false;
   const reopen = reopenMissing();
   let correction: string | undefined;
   let corrections = 0;
@@ -245,12 +251,14 @@ async function inspectTurn(
     const lessons = recallForStep();
     if (target && !lessons.length) return stop(key, "stale", "Regression lesson changed.");
     const final = answerOnly || budget.steps + 1 === limits.steps;
+    const sources = review ? actions.filter(({ action }) => action.tool === "read") : actions;
     const format =
       provider.kind === "managed"
         ? responseFormat(
             mode,
-            actions.some((entry) => entry.result.files.length > 0),
+            sources.some((entry) => entry.result.files.length > 0),
             final,
+            review,
           )
         : null;
     const overhead = format ? inspectionOverhead(format) : 0;
@@ -283,7 +291,8 @@ async function inspectTurn(
     );
     correction = undefined;
     if (target && !memory.length) throw new ContextLimitError("Regression lesson");
-    const blocked = inspectionLimit(final, actions, files);
+    const evidence = review ? reads : files;
+    const blocked = inspectionLimit(final, sources, evidence);
     if (blocked) return stop(key, blocked.code, blocked.reason);
     if (!files.every((file) => verifyEvidence(workspace, file)))
       return stop(key, "stale", "evidence changed");
@@ -344,9 +353,9 @@ async function inspectTurn(
       if (retrieval.version !== projectVersion(workspace))
         return stop(key, "stale", "checkout changed");
       if (skillChanged()) return stop(key, "stale", "selected skill changed");
-      let decision: ReturnType<typeof parseResponse>;
+      let decision: ReturnType<typeof parseInspection>;
       try {
-        decision = format ? parseManagedResponse(raw, mode, format) : parseResponse(raw, mode);
+        decision = parseInspection(raw, mode, format, review);
       } catch {
         if (++corrections > 1) return stop(key, "invalid_response", "invalid response");
         correction =
@@ -354,7 +363,7 @@ async function inspectTurn(
         continue;
       }
       if ("answer" in decision) {
-        const edits = decision.edits ?? [];
+        const { edits = [], ...response } = decision;
         if (target && !regressionEdit(target, edits)) {
           if (++corrections > 1)
             return stop(key, "invalid_response", "Expected an additive regression test.");
@@ -363,11 +372,13 @@ async function inspectTurn(
           continue;
         }
         try {
-          const answer = verifiedAnswer(
-            workspace,
-            { answer: decision.answer, references: decision.references },
-            files,
-          );
+          const answer = verifiedAnswer(workspace, response, evidence, question.prompt);
+          if (review && !checkingReview && !corrections) {
+            checkingReview = true;
+            answerOnly = true;
+            correction = verifyReview;
+            continue;
+          }
           const { text, ...receipt } = edits.length
             ? verifyProposal(workspace, key, edits, reads, answer)
             : answer;
@@ -388,9 +399,11 @@ async function inspectTurn(
             return edits.length
               ? stop(key, "invalid_response", "unverified edit")
               : stop(key, "stale", "unverified citation");
-          correction = edits.length
-            ? "Check references and each before against the original read ranges. Use exact unique nonoverlapping text without path or line prefixes. Read missing ranges first."
-            : "The previous citation was outside observed ranges. Use read actions for missing ranges before submitting an answer.";
+          correction = review
+            ? "Use only cited reads. Copy the exact implementation line and separate requirement. If either is unavailable, omit the finding."
+            : edits.length
+              ? "Check references and each before against the original read ranges. Use exact unique nonoverlapping text without path or line prefixes. Read missing ranges first."
+              : "The previous citation was outside observed ranges. Use read actions for missing ranges before submitting an answer.";
           continue;
         }
       }
@@ -413,7 +426,7 @@ async function inspectTurn(
       const outcome = inspectionOutcome(
         decision.actions,
         actions.length - before,
-        files.length > 0,
+        evidence.length > 0,
       );
       if (outcome === "stop") return stop(key, "repeated", "repeated action");
       if (outcome === "answer") {

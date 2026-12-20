@@ -4,6 +4,8 @@ export const inspectionFormatSchema = z.enum([
   "inspect",
   "decide",
   "answer",
+  "review-or-inspect",
+  "review",
   "plan-or-inspect",
   "plan",
   "code-or-inspect",
@@ -52,6 +54,19 @@ export const editsSchema = z
   );
 const code = answer.extend({ edits: editsSchema });
 const section = z.string().min(1);
+const finding = z.strictObject({
+  requirement: section,
+  input: section,
+  expected: section,
+  inferred: section,
+  countercheck: section,
+  source: section,
+});
+const review = z.strictObject({
+  summary: section,
+  findings: z.array(finding).max(4).nullable(),
+  references,
+});
 const plan = z.strictObject({
   changes: section,
   dependencies: section,
@@ -63,6 +78,8 @@ export const inspectionFormats = {
   inspect: z.strictObject({ result: inspect }),
   decide: z.strictObject({ result: z.union([answer, inspect]) }),
   answer: z.strictObject({ result: answer }),
+  "review-or-inspect": z.strictObject({ result: z.union([review, inspect]) }),
+  review: z.strictObject({ result: review }),
   "plan-or-inspect": z.strictObject({ result: z.union([plan, inspect]) }),
   plan: z.strictObject({ result: plan }),
   "code-or-inspect": z.strictObject({ result: z.union([code, inspect]) }),

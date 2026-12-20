@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { operationKeySchema } from "@repo/contracts/operations";
 import { type Inspection, inspectWorkspace } from "@repo/tools";
 import { workspaceIdentity } from "@repo/workspace";
-import { parseManagedResponse, parseResponse, verifiedAnswer } from "../src/modes/ask.ts";
+import {
+  parseInspection,
+  parseManagedResponse,
+  parseResponse,
+  verifiedAnswer,
+} from "../src/modes/ask.ts";
 import { verifyProposal } from "../src/modes/code.ts";
 
 const reference = { path: "src/total.ts", start: 2, end: 3 };
@@ -81,6 +86,64 @@ test("a plan requires each section and cannot bypass evidence verification", () 
     "## Changes\n## Dependencies\n## Risks\n## Checks\nRun tests.",
   ])
     expect(() => parseResponse(JSON.stringify({ ...response, answer: invalid }), "plan")).toThrow();
+});
+
+test("reviews retain a real boundary error and reject unsupported or contradictory findings", async () => {
+  using f = fixture();
+  const source = "return cents > 1000 ? cents : cents + shipping;";
+  writeFileSync(
+    f.path,
+    `const shipping = 499;\nexport function total(cents: number) {\n  ${source}\n}\n`,
+  );
+  const { total } = await import(f.path);
+  expect(total(1000)).toBe(1499);
+  expect(total(1001)).toBe(1001);
+  const { files } = await f.read();
+  const finding = {
+    requirement: "Free shipping from 1000 cents",
+    input: "1000 cents",
+    expected: "1000",
+    inferred: "1499",
+    countercheck: "The strict comparison only waives shipping above the threshold.",
+    source,
+  };
+  const review = {
+    summary: "Shipping depends on the subtotal.",
+    findings: [finding],
+    references: [reference],
+  };
+  for (const format of [null, "review", "review-or-inspect"] as const) {
+    function check(result: unknown) {
+      const text = JSON.stringify(format ? { result } : result);
+      const decision = parseInspection(text, "ask", format, true);
+      if (!("answer" in decision)) throw new Error("Expected a review.");
+      return verifiedAnswer(
+        f.workspace,
+        decision,
+        files,
+        "Review the total. Free shipping from 1000 cents.",
+      );
+    }
+    const verified = check(review);
+    expect(verified.text).toContain("Possible defect · Unverified");
+    expect(verified.text).toContain(finding.inferred);
+    expect(verified.text).not.toContain(source);
+    expect(verified.files).toEqual(files);
+    expect(() => check(reply)).toThrow();
+    for (const change of [
+      { source: source.replace(">", ">=") },
+      { requirement: "Free shipping from 500 cents" },
+      { requirement: source },
+      { inferred: "1000.0" },
+      { source: "const shipping = 499;" },
+      { input: " " },
+      { inferred: finding.expected },
+      { countercheck: undefined },
+      { countercheck: "token=hidden-value" },
+    ]) {
+      expect(() => check({ ...review, findings: [{ ...finding, ...change }] })).toThrow();
+    }
+  }
 });
 
 test("only Code accepts exact replacements, separately from requests for more evidence", () => {

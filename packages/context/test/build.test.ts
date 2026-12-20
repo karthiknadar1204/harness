@@ -120,6 +120,34 @@ test("a managed plan requests structured sections without competing free-text in
   }
 });
 
+test("only explicit Ask reviews request evidence for defects, and only reads support them", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  write("src/review.ts", "const price = 99;");
+  await inspect({ tool: "search", path: "src/review.ts", query: "price" });
+  const prompt = "Please review src/review.ts for any remaining bugs.";
+  const search = await buildContext({ ...input, prompt, format: "inspect" });
+  expect(search.evidence).toHaveLength(1);
+  expect(search.reads).toEqual([]);
+  await inspect({ tool: "read", path: "src/review.ts", start: 1, end: 1 });
+  for (const format of [undefined, "review-or-inspect", "review"] as const) {
+    const review = await buildContext({ ...input, prompt, format });
+    const system = review.messages[0]?.content;
+    expect(system).toContain("countercheck");
+    expect(system).not.toContain('"answer":');
+    expect(system).not.toContain("src/review.ts");
+    expect(review.reads).toHaveLength(1);
+    expect(review.budget.schema).toBe(format ? inspectionOverhead(format) : 0);
+    if (format === "review") expect(system).not.toContain('"actions":');
+  }
+  const ordinary = await buildContext({ ...input, prompt: "What is the price in src/review.ts?" });
+  expect(ordinary.messages[0]?.content).not.toContain("countercheck");
+  for (const mode of ["plan", "code"] as const) {
+    const other = await buildContext({ ...input, mode, prompt });
+    expect(other.messages[0]?.content).not.toContain("countercheck");
+  }
+});
+
 test("Code distinguishes delivered reads from search hits and only proposes changes", async () => {
   using data = fixture();
   const { input, write, inspect } = data;
