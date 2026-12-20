@@ -145,6 +145,77 @@ test("one turn owns the dispatch, ordered deltas recover after restart and never
   ).toBe("conflict");
 });
 
+function startManagedCall({ db, input }: Awaited<ReturnType<typeof fixture>>) {
+  const { callId } = input.request;
+  const started = beginGeneration(db, {
+    ...input,
+    connection: "managed",
+    destination: "https://harness.example",
+    request: generationRequestSchema.parse({ ...input.request, modelId: "openai/gpt-5-mini" }),
+  });
+  if (started.kind !== "created") throw new Error(started.kind);
+  const { lease } = started;
+  appendGeneration(db, lease, { callId, type: "start", seq: 1 });
+  appendGeneration(db, lease, { callId, type: "provider", seq: 2, generationId: "gen_1" });
+  const generation = readGeneration(db, callId);
+  if (!generation) throw new Error("Missing generation.");
+  const { connection, ...receipt } = generation.receipt;
+  expect(connection).toBe("managed");
+  expect(receipt.status).toBe("running");
+  const usage = {
+    inputTokens: 9,
+    outputTokens: 2,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
+    costUsd: "0.001",
+  };
+  return { lease, running: { ...receipt, provider: "azure" }, usage };
+}
+
+test.each(["active stream", "reattached stream", "late refresh"])(
+  "a running receipt cannot hide a completed managed call after restart (%s)",
+  async (scenario) => {
+    using f = await fixture();
+    const { db, input } = f;
+    const { lease, running, usage } = startManagedCall(f);
+    const { callId } = running;
+    const reattach = scenario === "reattached stream";
+    if (reattach) suspendGeneration(db, lease);
+    if (scenario !== "late refresh") expect(reconcileUsage(db, running)).toBeTrue();
+    appendGeneration(db, reattach ? null : lease, {
+      callId,
+      type: "finish",
+      seq: 3,
+      reason: "stop",
+      usage,
+    });
+    if (scenario === "late refresh") reconcileUsage(db, running);
+    using reopened = await openJournal(f.options);
+    expect(readGeneration(reopened, callId)?.status).toBe("succeeded");
+    const expected = [{ callId, status: "succeeded", usage }];
+    expect(listUsage(reopened, input.state.conversationId)).toMatchObject(expected);
+    expect(Array.from(conversationUsage(reopened, input.state.conversationId))).toMatchObject(
+      expected,
+    );
+  },
+);
+
+test.each(["uncertain", "cancelled"] as const)(
+  "late refreshes preserve a confirmed charge and the provider's %s outcome",
+  async (status) => {
+    using f = await fixture();
+    const { db } = f;
+    const { lease, running, usage } = startManagedCall(f);
+    suspendGeneration(db, lease);
+    const settled = { ...running, status, usage };
+    expect(reconcileUsage(db, settled)).toBeTrue();
+    reconcileUsage(db, { ...settled, usage: { ...usage, costUsd: null } });
+    reconcileUsage(db, running);
+    expect(readGeneration(db, running.callId)?.receipt).toMatchObject({ status, usage });
+  },
+);
+
 test("context steps share one parent, replay one verified answer and keep provider history separate", async () => {
   using f = await fixture();
   const { db, input } = f;

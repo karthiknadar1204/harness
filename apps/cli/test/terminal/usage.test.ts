@@ -83,7 +83,7 @@ async function historyFixture(t: ReturnType<typeof terminalFixture>) {
     id: string,
     connection: Connection,
     costUsd: string | null,
-    scenario?: "learning" | "denied" | "limit",
+    scenario?: "learning" | "denied" | "limit" | { afterStart: "denied" | "provider_rate_limit" },
   ) {
     const prompt = "private project text";
     const request = generationRequestSchema.parse({
@@ -113,6 +113,15 @@ async function historyFixture(t: ReturnType<typeof terminalFixture>) {
       return callId;
     }
     appendGeneration(db, started.lease, { callId, type: "start", seq: 1 });
+    if (typeof scenario === "object") {
+      appendGeneration(db, started.lease, {
+        callId,
+        type: "error",
+        seq: 2,
+        code: scenario.afterStart,
+      });
+      return callId;
+    }
     appendGeneration(db, started.lease, {
       callId,
       type: "finish",
@@ -156,6 +165,51 @@ async function writeHistory(t: ReturnType<typeof terminalFixture>) {
   expect(reconcileUsage(db, status)).toBeTrue();
   record("managed-c", "managed", null, "learning");
 }
+
+test("managed rejections after start remain eligible for zero-cost receipts", async () => {
+  using t = terminalFixture();
+  using history = await historyFixture(t);
+  const { db, conversationId, record } = history;
+  const { catalogue } = await readCatalogue(join(t.home, "cache"));
+  const report = () => usageReport(db, conversationId, catalogue, null, AbortSignal.timeout(15000));
+  record("before-start", "managed", null, "denied");
+  const rejected = [
+    record("after-start", "managed", null, { afterStart: "denied" }),
+    record("rate-limited", "managed", null, { afterStart: "provider_rate_limit" }),
+  ];
+  expect(
+    pendingUsage(db, conversationId)
+      .map((row) => row.callId)
+      .sort(),
+  ).toEqual(rejected);
+  const pending = await report();
+  expect(pending).toContain("cost unknown · before-start");
+  for (const callId of rejected) {
+    expect(pending).toContain(`cost pending · ${callId}`);
+    const receipt = readGeneration(db, callId)?.receipt;
+    if (!receipt) throw new Error("Missing rejected call.");
+    const { connection, ...status } = receipt;
+    expect(connection).toBe("managed");
+    expect(
+      reconcileUsage(db, {
+        ...status,
+        provider: "azure",
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+          costUsd: "0",
+        },
+      }),
+    ).toBeTrue();
+  }
+  expect(pendingUsage(db, conversationId)).toEqual([]);
+  const settled = await report();
+  for (const callId of rejected) expect(settled).toContain(`0 in / 0 out · $0 USD · ${callId}`);
+  expect(settled).toContain("cost unknown · before-start");
+});
 
 test("pre-dispatch failures leave older managed receipts eligible for refresh", async () => {
   using t = terminalFixture();

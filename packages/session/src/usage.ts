@@ -31,12 +31,19 @@ const columns = `g.call_id AS callId,g.model_id AS modelId,g.provider,g.connecti
  g.usage,o.status,g.remote_status AS remoteStatus,g.created_at AS createdAt,g.updated_at AS updatedAt`;
 const source = "FROM generations g JOIN operations o ON o.id=g.step_operation";
 const projection = `SELECT ${columns} ${source}`;
+function inProgress(status: OperationStatus | null) {
+  return status === "claimed" || status === "running";
+}
+function terminal(status: OperationStatus) {
+  return status === "succeeded" || status === "failed" || status === "cancelled";
+}
 function usage(row: Row) {
   const { connection, remoteStatus, ...fields } = row;
+  const stale = inProgress(remoteStatus) && terminal(row.status);
   return {
     ...generationStatusSchema.parse({
       ...fields,
-      status: remoteStatus ?? row.status,
+      status: stale ? row.status : (remoteStatus ?? row.status),
       usage: row.usage ? JSON.parse(row.usage) : null,
     }),
     connection,
@@ -54,18 +61,18 @@ export function listUsage(db: Database, conversationId: string) {
 
 export function* conversationUsage(db: Database, conversationId: string) {
   requireScope(db, "project");
-  using query = db.prepare<Row & { activity: string | null }, [string]>(
-    `SELECT ${columns},json_extract(o.intent,'$.activity') AS activity
+  using query = db.prepare<Row & { activity: string | null; lastSeq: number }, [string]>(
+    `SELECT ${columns},json_extract(o.intent,'$.activity') AS activity,g.last_seq AS lastSeq
      ${source} WHERE g.conversation_id=?1 OR (g.conversation_id,g.turn_operation) IN (
        SELECT c.conversation_id,c.operation_id ${backgroundTurns} WHERE b.parent_id=?1
      ) ORDER BY g.created_at DESC,g.rowid DESC`,
   );
-  for (const { activity, ...row } of query.iterate(conversationId)) {
+  for (const { activity, lastSeq, ...row } of query.iterate(conversationId)) {
     const label =
       activity === null
         ? usagePurpose(row.callId, row.purpose)
         : usagePurposeSchema.parse(activity);
-    yield { ...usage(row), activity: label };
+    yield { ...usage(row), activity: label, lastSeq };
   }
 }
 
@@ -143,13 +150,22 @@ export function reconcileUsage(db: Database, receipt: GenerationStatus) {
   return immediate(db, () => {
     const row = db
       .query<
-        { step: string; turn: string; generationId: string | null },
+        {
+          step: string;
+          turn: string;
+          generationId: string | null;
+          remoteStatus: OperationStatus | null;
+          costUsd: string | null;
+        },
         [string, string, string]
       >(`
-  SELECT step_operation AS step,turn_operation AS turn,generation_id AS generationId
+  SELECT step_operation AS step,turn_operation AS turn,generation_id AS generationId,
+    remote_status AS remoteStatus,json_extract(usage,'$.costUsd') AS costUsd
   FROM generations WHERE call_id=? AND model_id=? AND purpose=? AND connection='managed'`)
       .get(status.callId, status.modelId, status.purpose);
     if (!row || (row.generationId && status.generationId !== row.generationId)) return false;
+    if (inProgress(status.status) && row.remoteStatus && !inProgress(row.remoteStatus)) return true;
+    const usage = row.costUsd !== null && status.usage?.costUsd == null ? null : status.usage;
     db.run(
       `UPDATE generations SET remote_status=?,provider=?,generation_id=COALESCE(?,generation_id),usage=COALESCE(?,usage),updated_at=?
   WHERE call_id=?`,
@@ -157,16 +173,12 @@ export function reconcileUsage(db: Database, receipt: GenerationStatus) {
         status.status,
         status.provider,
         status.generationId,
-        status.usage ? JSON.stringify(status.usage) : null,
+        usage ? JSON.stringify(usage) : null,
         Date.now(),
         status.callId,
       ],
     );
-    if (
-      status.status === "succeeded" ||
-      status.status === "failed" ||
-      status.status === "cancelled"
-    ) {
+    if (terminal(status.status)) {
       resolve(db, row.step, status.callId, status.status);
       const nested = db.query("SELECT 1 FROM context_runs WHERE operation_id=?").get(row.turn);
       resolve(db, row.turn, status.callId, nested ? "failed" : status.status);

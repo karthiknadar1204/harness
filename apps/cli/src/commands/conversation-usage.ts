@@ -81,7 +81,7 @@ function* calls(db: Database, conversationId: string) {
     yield {
       ...row,
       review: false,
-      unconfirmed: row.status === "failed" && !row.generationId && !row.usage,
+      unconfirmed: row.status === "failed" && row.lastSeq <= 1 && !row.generationId && !row.usage,
     };
   }
   for (const row of assessmentUsage(db, conversationId)) {
