@@ -1,5 +1,10 @@
 import { relative } from "node:path";
-import { buildContext, type ContextInput } from "@repo/context";
+import {
+  buildContext,
+  type ContextInput,
+  type ProjectRetrieval,
+  projectVersion,
+} from "@repo/context";
 import {
   type GenerationEvent,
   generationRequestSchema,
@@ -26,6 +31,7 @@ import { inspectionOutcome, repeatedActions } from "./repeated-actions.ts";
 import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
 
 type Options = RunOptions & {
+  retrieval: ProjectRetrieval;
   budget: InferenceBudget;
   workspace: ToolWorkspace;
   cwd: string;
@@ -82,7 +88,11 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
   if (claim.kind === "replay") {
     const saved = claim.result;
     if (!saved) yield { type: "error", callId: key, seq: 1, code: "uncertain" };
-    else if (saved.files.every((file) => verifyEvidence(workspace, file))) yield* saved.events;
+    else if (
+      (!saved.projectVersion || saved.projectVersion === (await projectVersion(workspace))) &&
+      saved.files.every((file) => verifyEvidence(workspace, file))
+    )
+      yield* saved.events;
     else yield { type: "error", callId: key, seq: 1, code: "stale" };
     return;
   }
@@ -140,6 +150,7 @@ async function inspectTurn(
     destination,
   } = input;
   const { mode, conversationId } = state;
+  const retrieval = await input.retrieval.map(cwd, question.prompt, signal);
   const previous = contextHistory(db, {
     conversationId,
     destination,
@@ -161,8 +172,10 @@ async function inspectTurn(
   );
   for (let position = 1; budget.steps < limits.steps; position++) {
     signal.throwIfAborted();
-    const history = previous.filter((entry) =>
-      entry.files.every((file) => verifyEvidence(workspace, file)),
+    const history = previous.filter(
+      (entry) =>
+        (!entry.projectVersion || entry.projectVersion === retrieval.version) &&
+        entry.files.every((file) => verifyEvidence(workspace, file)),
     );
     const plan = history.findLast((entry) => entry.approved)?.assistant ?? null;
     const format =
@@ -174,8 +187,9 @@ async function inspectTurn(
           )
         : null;
     const overhead = format ? inspectionOverhead(format) : 0;
-    const { messages, manifest, evidence, reads } = await buildContext({
+    const { messages, manifest, evidence, reads, candidates } = await buildContext({
       workspace,
+      retrieval,
       cwd,
       mode,
       ...question,
@@ -193,6 +207,8 @@ async function inspectTurn(
     for (const file of evidence) delivered.add(file);
     for (const file of reads) deliveredReads.add(file);
     const files = [...delivered];
+    if (retrieval.version !== (await projectVersion(workspace)))
+      return stop(key, "stale", "checkout changed");
     if (!files.every((file) => verifyEvidence(workspace, file)))
       return stop(key, "stale", "evidence changed");
     const cost = reserveCost(
@@ -246,6 +262,8 @@ async function inspectTurn(
       }
       signal.throwIfAborted();
       if (calls.length !== position) return stop(key, "uncertain", "incomplete response");
+      if (retrieval.version !== (await projectVersion(workspace)))
+        return stop(key, "stale", "checkout changed");
       let decision: ReturnType<typeof parseResponse>;
       try {
         decision = format ? parseManagedResponse(raw, mode, format) : parseResponse(raw, mode);
@@ -268,6 +286,7 @@ async function inspectTurn(
             : answer;
           return {
             reason: "complete",
+            projectVersion: retrieval.version,
             ...receipt,
             events: [
               { type: "start", seq: 1, callId: key },
@@ -313,7 +332,7 @@ async function inspectTurn(
           "The requested ranges have already been supplied. Inspection is complete. Return only a final answer with references based on those ranges.";
       }
     } finally {
-      recordContextStep(db, turn, position, { callId, manifest, actions: batch });
+      recordContextStep(db, turn, position, { callId, manifest, actions: batch, candidates });
     }
   }
   return stop(key, "limit", "step limit");

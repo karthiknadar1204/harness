@@ -17,6 +17,10 @@ const evidence = z.strictObject({
 });
 const resultSchema = z.strictObject({
   reason: z.string(),
+  projectVersion: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   events: z.array(generationEventSchema),
   files: z.array(evidence),
   edits: editsSchema.optional(),
@@ -24,6 +28,7 @@ const resultSchema = z.strictObject({
 export type ContextResult = z.infer<typeof resultSchema>;
 const stepSchema = z.strictObject({
   callId: z.string(),
+  candidates: z.array(z.string().min(1).max(1024)).max(32).optional(),
   manifest: z.array(z.strictObject({ source: z.string(), tokens: z.int().nonnegative() })),
   actions: z.array(z.strictObject({ action: z.json(), result: z.json() })),
 });
@@ -168,6 +173,7 @@ export function contextHistory(db: Database, scope: Scope) {
       const text = answer?.events.find((e) => e.type === "text");
       return {
         user: row.prompt,
+        projectVersion: answer?.projectVersion,
         assistant: text?.text ?? "",
         files: answer?.files ?? [],
         approved: row.approved_at !== null,

@@ -32,6 +32,17 @@ export function contextCommand(
       "Review the latest verified plan in Plan mode and use /approve-plan <request-id>.",
     );
   const lines = [`${run.key} · ${run.mode} · ${run.result?.reason ?? "unfinished"}`];
+  const candidates = new Set(run.steps.flatMap((step) => step.candidates ?? []));
+  if (candidates.size) {
+    const verified = new Set(
+      run.result?.files.map((file) => file.path).filter((path) => candidates.has(path)),
+    );
+    lines.push(
+      `Repository map · ${candidates.size} candidates · ${verified.size} used in verified result`,
+    );
+    for (const path of candidates)
+      lines.push(`  ${verified.has(path) ? "verified" : "candidate"} · ${path}`);
+  }
   if (run.result && !current)
     lines.push("Source files changed. Ask again before relying on these ranges.");
   if (plan && current)

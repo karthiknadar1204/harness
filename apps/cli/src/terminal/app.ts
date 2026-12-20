@@ -10,6 +10,7 @@ import { type CommandEvents, type CommandState, commandInputSchema } from "@repo
 import { maxPromptLength, type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import type { EditMessage, PendingEdit, PendingTool, ToolResult } from "@repo/tools";
 import { CopyError } from "@repo/verify";
+import { isNavigation } from "../commands/navigation.ts";
 import { type Controller, ConversationChanged } from "../commands/registry.ts";
 import { historyAction, historyQuery } from "../commands/resume.ts";
 import { toolName } from "../commands/tools.ts";
@@ -304,9 +305,12 @@ export async function runTerminal(controller: Controller, initial: CommandState,
     try {
       await controller.verifySession();
       if (closing || signal.aborted) return;
-      if (historyQuery(input)) {
+      if (isNavigation(input) || historyQuery(input)) {
         const key = operationKeySchema.parse(crypto.randomUUID());
-        const events = controller.sessions.read(state, input, key);
+        const events = isNavigation(input)
+          ? await controller.navigate(input, key, signal)
+          : controller.sessions.read(state, input, key);
+        if (closing) return;
         const text = renderResult(events[1], controller.inference());
         append(events[2].exitCode === 0 ? text : warning(text));
         return;
@@ -346,9 +350,9 @@ export async function runTerminal(controller: Controller, initial: CommandState,
         tui.requestRender();
         return;
       }
-      if (historyAction(input) || historyQuery(input)) {
+      if (isNavigation(input) || historyAction(input) || historyQuery(input)) {
         const abort = new AbortController();
-        progress("Loading conversation history");
+        progress(isNavigation(input) ? "Searching project" : "Loading conversation history");
         return track(abort, manageHistory(input, abort.signal));
       }
       if (toolName(input)) return beginTool(input);

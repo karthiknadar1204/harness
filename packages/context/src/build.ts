@@ -4,11 +4,13 @@ import {
   type Inspection,
   type InspectionResult,
   inspectWorkspace,
+  sourceIsCurrent,
   type ToolWorkspace,
 } from "@repo/tools";
 import { workspaceIdentity } from "@repo/workspace";
 import { assemble, contextBudget, type Item } from "./budget.ts";
 import { instructions, projectGuidance } from "./instructions.ts";
+import { formatMap, type Retrieval } from "./retrieve.ts";
 
 type Observation = { action: Inspection; result: InspectionResult };
 export type ContextInput = {
@@ -17,6 +19,7 @@ export type ContextInput = {
   mode: GenerationRequest["mode"];
   format?: GenerationRequest["format"];
   prompt: string;
+  retrieval?: Retrieval;
   reference?: {
     id: string;
     role: "user" | "assistant" | "system";
@@ -151,9 +154,20 @@ export async function buildContext(input: ContextInput) {
     };
     if (reserve(item)) guidance.push(item);
   }
-  const targets = actions.flatMap(({ result }) => result.files.map(({ path }) => path));
-  for (const item of projectGuidance(workspace, cwd, targets, user.content).reverse()) {
+  const targets = new Set([
+    ...actions.flatMap(({ result }) => result.files.map(({ path }) => path)),
+    ...(input.retrieval?.scope.mentioned ?? []),
+    ...(input.retrieval?.candidates.slice(0, 4).map((candidate) => candidate.path) ?? []),
+  ]);
+  for (const item of projectGuidance(workspace, cwd, [...targets], user.content).reverse()) {
     if (reserve(item)) guidance.unshift(item);
+  }
+  const mapLimit = Math.min(2048, Math.floor((contextWindow - outputTokens) / 10));
+  const map = input.retrieval && formatMap(input.retrieval, mapLimit);
+  const candidates: string[] = [];
+  if (map && reserve(map.item)) {
+    guidance.push(map.item);
+    candidates.push(...map.paths);
   }
   for (let index = actions.length - 2; index >= 0; index--) {
     const entry = actions[index];
@@ -201,9 +215,18 @@ export async function buildContext(input: ContextInput) {
   signal.throwIfAborted();
   if (workspace.identity !== workspaceIdentity(workspace.root))
     throw new Error("Workspace changed.");
+  for (const candidate of input.retrieval?.candidates ?? []) {
+    if (candidates.includes(candidate.path) && !sourceIsCurrent(workspace, candidate))
+      throw new Error("Repository map changed.");
+  }
   const evidence = delivered.flatMap(({ result }) => result.files);
   const reads = delivered.flatMap(({ action, result }) =>
     action.tool === "read" ? result.files : [],
   );
-  return { ...assemble([system, ...guidance, ...prior, user, ...observations]), evidence, reads };
+  return {
+    ...assemble([system, ...guidance, ...prior, user, ...observations]),
+    evidence,
+    reads,
+    candidates,
+  };
 }

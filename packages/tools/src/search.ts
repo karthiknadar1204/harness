@@ -1,3 +1,4 @@
+import { collectSources, sourceIsCurrent } from "./catalog.ts";
 import { type Evidence, fits, result, source } from "./evidence.ts";
 import type { Inspection } from "./inspection.ts";
 import { directory, included } from "./list.ts";
@@ -48,7 +49,21 @@ export async function search(
   signal: AbortSignal,
 ) {
   const output = matches(action.query);
-  const target = action.path === "." ? null : optionalSource(workspace, action.path);
+  if (action.path === ".") {
+    const { files, partial } = await collectSources(workspace, [], signal);
+    let limited = partial;
+    for (const file of files) {
+      signal.throwIfAborted();
+      if (!file.text.includes(action.query)) continue;
+      if (!sourceIsCurrent(workspace, file)) throw new Error("Search results changed.");
+      if (!output.scan(file.path, { lines: file.text.split("\n"), version: file.version })) {
+        limited = true;
+        break;
+      }
+    }
+    return output.finish(limited);
+  }
+  const target = optionalSource(workspace, action.path);
   if (target) return output.finish(!output.scan(action.path, target));
   const pending = [action.path];
   let remaining = maxEntries;

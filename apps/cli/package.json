@@ -15,6 +15,7 @@
   "dependencies": {
     "@earendil-works/pi-tui": "1.10.0",
     "@repo/agent": "workspace:*",
+    "@repo/context": "workspace:*",
     "@repo/contracts": "workspace:*",
     "@repo/models": "workspace:*",
     "@repo/session": "workspace:*",

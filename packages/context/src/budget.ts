@@ -34,7 +34,7 @@ export function contextBudget(contextWindow: number, outputTokens: number) {
   return { reserve };
 }
 
-function estimate(item: Message) {
+export function estimate(item: Message) {
   return Buffer.byteLength(item.content) + perMessageTokens;
 }
 

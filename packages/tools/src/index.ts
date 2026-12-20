@@ -11,6 +11,7 @@ export {
 export { type CheckResult, executeCheck } from "./exec.ts";
 export { type PendingTool, startTool, type ToolResult } from "./executor.ts";
 export { type Inspection, inspectionSchema, inspectWorkspace, rangeSchema } from "./inspection.ts";
+export { projectDiagnostics } from "./navigation.ts";
 export { preparePatch, validateEdits } from "./patch.ts";
 export { parseTool, registry, type ToolCall } from "./registry.ts";
 export type { ToolWorkspace } from "./workspace.ts";

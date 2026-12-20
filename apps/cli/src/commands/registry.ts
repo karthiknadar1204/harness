@@ -11,6 +11,7 @@ import {
   runGeneration,
   stopEvents,
 } from "@repo/agent";
+import { createRetrieval } from "@repo/context";
 import type { CommandEvents, CommandState } from "@repo/contracts/events";
 import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import { cacheDirectory } from "@repo/models/catalogue";
@@ -32,6 +33,7 @@ import type { loadSettings } from "../settings.ts";
 import { contextCommand } from "../terminal/references.ts";
 import { artifactCommand } from "./artifacts.ts";
 import { diffCommand } from "./edits.ts";
+import { navigation } from "./navigation.ts";
 import { type ProviderChoice, resolveProvider } from "./provider.ts";
 import { historyAction, historyQuery, sessionCommands } from "./resume.ts";
 import { localTools, toolName } from "./tools.ts";
@@ -78,6 +80,7 @@ export async function openController({
     protectedRoots: [settings.stateDir, settings.configDir, cacheDirectory()],
   };
   const tool = localTools(db, tools);
+  const retrieval = createRetrieval(tools);
   const sessions = sessionCommands(db, tools, settings.stateDir, () => {
     if (worktreeIdentity(workspace, profile) !== worktreeId)
       throw new ConversationChanged("Workspace changed. Start Harness again.");
@@ -188,6 +191,12 @@ export async function openController({
   return {
     execute,
     sessions,
+    async navigate(input: string, key: OperationKey, signal: AbortSignal) {
+      sessions.trust();
+      const result = await navigation(tools, retrieval, workspace.cwd, input, key, signal);
+      sessions.trust();
+      return result;
+    },
     async verifySession() {
       sessions.trust();
       if (!account) return;
@@ -236,6 +245,7 @@ export async function openController({
       if (!modelId) throw new Error("A context model is required.");
       return runContext({
         ...options,
+        retrieval,
         modelId,
         selection,
         cwd: workspace.cwd,

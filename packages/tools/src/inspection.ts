@@ -3,6 +3,7 @@ import { z } from "zod";
 import { type InspectionResult, visiblePath } from "./evidence.ts";
 import { gitStatus } from "./git-status.ts";
 import { list } from "./list.ts";
+import { navigate } from "./navigation.ts";
 import { readRange } from "./read.ts";
 import { search } from "./search.ts";
 import type { ToolWorkspace } from "./workspace.ts";
@@ -14,6 +15,8 @@ const scope = z
   .transform((value) => (value.endsWith("/") ? value.slice(0, -1) : value))
   .pipe(z.union([z.literal("."), path]));
 const line = z.int().positive();
+const coordinate = line.max(65536);
+const cursor = { path, line: coordinate, column: coordinate };
 const query = z
   .string()
   .min(1)
@@ -26,6 +29,9 @@ export const inspectionSchema = z.discriminatedUnion("tool", [
   rangeSchema.safeExtend({ tool: z.literal("read") }),
   z.strictObject({ tool: z.literal("list"), path: scope }),
   z.strictObject({ tool: z.literal("search"), path: scope, query }),
+  z.strictObject({ tool: z.literal("definition"), ...cursor }),
+  z.strictObject({ tool: z.literal("references"), ...cursor }),
+  z.strictObject({ tool: z.literal("diagnostics"), path }),
   z.strictObject({ tool: z.literal("git-status") }),
 ]);
 export type Inspection = z.infer<typeof inspectionSchema>;
@@ -38,6 +44,10 @@ async function dispatch(workspace: ToolWorkspace, action: Inspection, signal: Ab
       return list(workspace, action.path, signal);
     case "search":
       return search(workspace, action, signal);
+    case "definition":
+    case "references":
+    case "diagnostics":
+      return navigate(workspace, action, signal);
     case "git-status":
       return gitStatus(workspace);
   }

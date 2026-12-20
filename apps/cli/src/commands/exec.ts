@@ -8,6 +8,7 @@ import { jsonLines } from "../render/jsonl.ts";
 import { loadSettings } from "../settings.ts";
 import { processSignals, type StopCode } from "../terminal/signals.ts";
 import { readPrompt, requireTrustedRoot } from "./input.ts";
+import { isNavigation } from "./navigation.ts";
 import { type Controller, openController } from "./registry.ts";
 import { streamOutput } from "./stream.ts";
 
@@ -66,6 +67,22 @@ export async function runExec(command: ExecCommand) {
     withContext: command.context ?? false,
     provider: command.provider,
   });
+  if (isNavigation(input.data)) {
+    const controllerSignal = new AbortController();
+    using _signals = processSignals((code) => controllerSignal.abort(code));
+    const events = await controller.navigate(
+      input.data,
+      command.requestId,
+      AbortSignal.any([controllerSignal.signal, AbortSignal.timeout(30000)]),
+    );
+    if (controllerSignal.signal.aborted)
+      return writeResult(
+        stopEvents(command.requestId, controllerSignal.signal.reason),
+        command.json,
+        null,
+      );
+    return writeResult(events, command.json, controller.inference());
+  }
   if (input.data.trim() === "/usage") {
     const text = await controller.usage(controller.readState(), AbortSignal.timeout(15000));
     return writeResult(

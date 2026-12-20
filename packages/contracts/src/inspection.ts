@@ -16,6 +16,8 @@ const range = { path, start: line, end: line };
 const action = z.union([
   z.strictObject({ tool: z.literal("read"), ...range }),
   z.strictObject({ tool: z.literal("search"), path, query: z.string() }),
+  z.strictObject({ tool: z.enum(["definition", "references"]), path, line, column: line }),
+  z.strictObject({ tool: z.literal("diagnostics"), path }),
   z.strictObject({ tool: z.literal("list"), path }),
   z.strictObject({ tool: z.literal("git-status") }),
 ]);
