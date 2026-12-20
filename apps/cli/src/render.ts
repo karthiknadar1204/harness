@@ -37,6 +37,9 @@ Tools require an interactive terminal. Each write and process needs approval.
 Processes use local Docker with external networking disabled.
 The private local journal stores approved file contents for recovery and undo.
 Context runs save filtered excerpts, inspections and model calls in the local journal.
+  /compact                     Summarize older exchanges locally without a model call
+                               Keep the newest two in full. Originals remain in /history.
+  /context [step]              Inspect the local summary or a recorded model request
 
   login                  Sign in through a browser
   whoami                 Check the current CLI account

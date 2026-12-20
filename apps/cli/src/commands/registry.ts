@@ -13,6 +13,7 @@ import {
 } from "@repo/agent";
 import { createRetrieval } from "@repo/context";
 import type { CommandEvents, CommandState } from "@repo/contracts/events";
+import { selectionReceipt } from "@repo/contracts/models";
 import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import { cacheDirectory } from "@repo/models/catalogue";
 import {
@@ -32,6 +33,7 @@ import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
 import { contextCommand } from "../terminal/references.ts";
 import { artifactCommand } from "./artifacts.ts";
+import { compactCommand, compactReplay, invalidCompact } from "./context.ts";
 import { diffCommand } from "./edits.ts";
 import { navigation } from "./navigation.ts";
 import { type ProviderChoice, resolveProvider } from "./provider.ts";
@@ -71,6 +73,7 @@ export async function openController({
     choice?.kind === "local"
       ? new URL(choice.baseUrl).origin
       : (account?.origin ?? "https://api.openai.com");
+  const route = provider ? { connection: provider.kind, destination } : null;
   const { root, profile, worktreeId } = await registerWorkspace({ workspace, ...settings });
   const scope = { kind: "project", account, profile, worktreeId } as const;
   const db = await openJournal({ stateDir: settings.stateDir, root, scope });
@@ -107,10 +110,16 @@ export async function openController({
       }
     : null;
   function execute(input: string, key: OperationKey, expected: CommandState | null) {
+    const compact = /^\/compact(?:\s|$)/.test(input.trim());
+    if (compact) {
+      sessions.trust();
+      expected ??= readCommandState(db);
+      if (input.trim() !== "/compact") return { state: expected, events: invalidCompact(key) };
+    }
     if (/^\/context(?:\s|$)/.test(input.trim())) {
       sessions.trust();
       const state = expected ?? readCommandState(db);
-      return { state, events: contextCommand(db, tools, state, input, key) };
+      return { state, events: contextCommand(db, tools, state, input, key, route) };
     }
     if (historyQuery(input) || historyAction(input)) {
       const state = expected ?? readCommandState(db);
@@ -158,8 +167,9 @@ export async function openController({
               return { state, events: diffCommand(db, tools, state, input, key) };
             if (/^\/(logs|report)(?:\s|$)/.test(input.trim()))
               return { state, events: artifactCommand(db, state.conversationId, input, key) };
+            if (compact) return { state, events: compactCommand(db, tools, state, key, route) };
             if (/^\/approve-plan(?:\s|$)/.test(input.trim()))
-              return { state, events: contextCommand(db, tools, state, input, key) };
+              return { state, events: contextCommand(db, tools, state, input, key, route) };
             if (choice?.modelId && /^\/model(?:\s|$)/.test(input.trim()))
               return {
                 state,
@@ -172,14 +182,29 @@ export async function openController({
             const output = result.events[1];
             if (inference && output.type === "status") {
               output.inference = inference;
-              if (inference.modelId && inference.modelId !== output.model?.id) {
-                output.model = null;
+              if (inference.modelId) {
                 output.modelIssue = null;
+                try {
+                  output.model = inference.kind === "local"
+                    ? null
+                    : selectionReceipt(resolveModel(context, state, inference.modelId, Date.now()));
+                } catch {
+                  output.model = null;
+                  output.modelIssue = "Pinned model unavailable.";
+                }
               }
             }
             return result;
           },
         });
+    if (compact && result.kind === "replay" && expected) {
+      if (result.state.conversationId !== expected.conversationId)
+        return {
+          state: expected,
+          events: failedCommand(key, "Request ID belongs to another conversation."),
+        };
+      return { state: expected, events: compactReplay(db, tools, expected, result.events, route) };
+    }
     if ("events" in result) return { events: result.events, state: result.state };
     const events = failedCommand(
       key,

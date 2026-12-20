@@ -20,6 +20,7 @@ const commandSchema = z.enum([
   "search",
   "pending",
   "context",
+  "compact",
   "diff",
   "logs",
   "report",
@@ -88,7 +89,15 @@ const result = z.discriminatedUnion("type", [
     active: modelIdSchema.nullable(),
     items: z.array(choiceSchema).max(5000),
   }),
-  z.strictObject({ ...output, type: z.literal("message"), text: z.string().min(1).max(8192) }),
+  z.strictObject({
+    ...output,
+    type: z.literal("message"),
+    text: z.string().min(1).max(8192),
+    summaryScope: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+  }),
 ]);
 const end = { ...envelope, sequence: z.literal(3), type: z.literal("finished") };
 const finished = z.discriminatedUnion("outcome", [

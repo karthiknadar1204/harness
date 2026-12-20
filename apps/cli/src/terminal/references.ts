@@ -2,9 +2,10 @@ import type { Database } from "bun:sqlite";
 import { commandEvents, failedCommand } from "@repo/agent";
 import type { CommandState } from "@repo/contracts/events";
 import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
-import { approvePlan, lastContext, listUsage } from "@repo/session";
+import { approvePlan, lastContext, listUsage, requireCurrentConversation } from "@repo/session";
 import { type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { projectVersion } from "@repo/workspace";
+import { type SummaryRoute, summaryLines } from "../commands/context.ts";
 
 export function contextCommand(
   db: Database,
@@ -12,12 +13,20 @@ export function contextCommand(
   state: CommandState,
   input: string,
   key: OperationKey,
+  route: SummaryRoute | null,
 ) {
   const run = lastContext(db, state.conversationId);
   if (!run)
     return failedCommand(key, "No context in this conversation. Start with --context and a model.");
+  requireCurrentConversation(db, state);
+  if (route && (route.connection !== run.connection || route.destination !== run.destination))
+    return failedCommand(
+      key,
+      "The latest context belongs to another provider. Ask again to refresh context.",
+    );
   const version = run.result?.projectVersion ?? run.steps[0]?.projectVersion;
-  if (version && version !== projectVersion(workspace))
+  const checkout = projectVersion(workspace);
+  if (version && version !== checkout)
     return failedCommand(key, "Checkout or dependencies changed. Ask again to refresh context.");
   const current = run.result?.files.every((file) => verifyEvidence(workspace, file));
   const [verb, arg, extra] = input.trim().split(/\s+/, 3);
@@ -48,6 +57,15 @@ export function contextCommand(
       { outcome: "success", exitCode: 0 },
     );
   const lines = [`${run.key} · ${run.mode} · ${run.result?.reason ?? "unfinished"}`];
+  if (position === null)
+    lines.push(
+      ...summaryLines(db, workspace, {
+        conversationId: state.conversationId,
+        projectVersion: checkout,
+        connection: run.connection,
+        destination: run.destination,
+      }),
+    );
   const candidates = new Set(run.steps.flatMap((step) => step.candidates ?? []));
   if (position === null && candidates.size && current) {
     const verified = new Set(

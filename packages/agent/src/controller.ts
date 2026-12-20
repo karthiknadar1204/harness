@@ -62,6 +62,7 @@ const commands = {
   logs: "/logs [id] [page]  Inspect a command and its redacted output",
   report: "/report [turn-id]  Read the saved verification result",
   context: "/context [step]  Inspect sources, omissions and estimated and reported token counts",
+  compact: "/compact        Summarize older exchanges locally and keep the newest two in full",
   "approve-plan": "/approve-plan <request-id>   Retain a reviewed plan in this conversation",
   usage: "/usage          Show recent calls and charges for this conversation",
   model: "/model [id]     Browse models or select one for this conversation",
