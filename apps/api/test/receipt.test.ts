@@ -13,6 +13,8 @@ const entry = {
   httpStatus: 200,
   billedCost: 0.000532,
   inputTokens: 1520,
+  cachedInputTokens: 0,
+  cacheCreationInputTokens: 0,
   outputTokens: 76,
 };
 const log = { requests: [entry], pagination: { next: null } };
@@ -41,6 +43,18 @@ test("one matching receipt can follow a rejected, unbilled rate-limit retry", ()
   expect(
     selectReceipt({ ...log, requests: [{ ...rejection, billedCost: 1 }, entry] }, session),
   ).toBeNull();
+});
+
+test("recovery includes cache reads and writes in total input tokens", () => {
+  const cached = {
+    ...entry,
+    inputTokens: 738,
+    cachedInputTokens: 1024,
+    cacheCreationInputTokens: 4,
+  };
+  expect(selectReceipt({ ...log, requests: [cached] }, session)?.inputTokens).toBe(1766);
+  const rejected = { ...cached, httpStatus: 429, inputTokens: 0, outputTokens: 0, billedCost: 0 };
+  expect(selectReceipt({ ...log, requests: [rejected, entry] }, session)).toBeNull();
 });
 
 test("missing, unrelated, ambiguous and incomplete provider logs cannot settle usage", () => {

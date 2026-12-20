@@ -187,6 +187,10 @@ export async function streamGateway({
   throw new Error("Incomplete generation.");
 }
 
+export function gatewayInputTokens(prompt: number, cached: number, created: number) {
+  return prompt + cached + created;
+}
+
 export async function gatewayUsage(gateway: ManagedGateway, generationId: string) {
   const info = await gateway.getGenerationInfo({ id: generationId });
   if (
@@ -196,7 +200,7 @@ export async function gatewayUsage(gateway: ManagedGateway, generationId: string
   )
     return null;
   return usageSchema.parse({
-    inputTokens: info.promptTokens,
+    inputTokens: gatewayInputTokens(info.promptTokens, info.cachedTokens, info.cacheCreationTokens),
     outputTokens: info.completionTokens,
     reasoningTokens: info.reasoningTokens,
     cacheReadTokens: info.cachedTokens,

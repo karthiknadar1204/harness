@@ -3,6 +3,7 @@ import { type getReceiptTarget, recoverReceipt } from "@repo/account-db/usage";
 import { z } from "zod";
 import {
   gatewayId,
+  gatewayInputTokens,
   gatewaySession,
   gatewayUsage,
   type ManagedGateway,
@@ -10,17 +11,28 @@ import {
   managedProvider,
 } from "./gateway.ts";
 
-const request = z.object({
-  generationId: gatewayId,
-  clientSessionId: z.string(),
-  clientSessionIdSource: z.literal("explicit"),
-  aiModel: z.literal(managedModel),
-  aiProvider: z.literal(managedProvider),
-  httpStatus: z.int(),
-  billedCost: z.number().nonnegative(),
-  inputTokens: z.int().nonnegative(),
-  outputTokens: z.int().nonnegative(),
-});
+const request = z
+  .object({
+    generationId: gatewayId,
+    clientSessionId: z.string(),
+    clientSessionIdSource: z.literal("explicit"),
+    aiModel: z.literal(managedModel),
+    aiProvider: z.literal(managedProvider),
+    httpStatus: z.int(),
+    billedCost: z.number().nonnegative(),
+    inputTokens: z.int().nonnegative(),
+    cachedInputTokens: z.int().nonnegative(),
+    cacheCreationInputTokens: z.int().nonnegative(),
+    outputTokens: z.int().nonnegative(),
+  })
+  .transform((row) => ({
+    ...row,
+    inputTokens: gatewayInputTokens(
+      row.inputTokens,
+      row.cachedInputTokens,
+      row.cacheCreationInputTokens,
+    ),
+  }));
 const log = z.object({
   requests: z.array(request).min(1),
   pagination: z.object({ next: z.null() }),
@@ -54,6 +66,8 @@ export async function reconcileReceipt(
     usage.costUsd === null ||
     Number(usage.costUsd) !== match.billedCost ||
     usage.inputTokens !== match.inputTokens ||
+    usage.cacheReadTokens !== match.cachedInputTokens ||
+    usage.cacheWriteTokens !== match.cacheCreationInputTokens ||
     usage.outputTokens !== match.outputTokens
   )
     return "unconfirmed";
