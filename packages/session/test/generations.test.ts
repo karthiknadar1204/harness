@@ -247,8 +247,10 @@ test("a proposal survives restart and remains bound to its Code conversation and
   const { key: callId } = context;
   const { conversationId } = state;
   expect(readProposal(db, conversationId, callId)).toBeNull();
+  const projectVersion = fingerprint("initial checkout");
   finishContext(db, run.turn, {
     reason: "complete",
+    projectVersion,
     files: [target, { ...target, path: "src/other.ts" }],
     edits,
     events: [
@@ -274,6 +276,7 @@ test("a proposal survives restart and remains bound to its Code conversation and
   expect(beginContext(reopened, context)).toMatchObject({ kind: "replay", result: { edits } });
   expect(readProposal(reopened, conversationId, callId)).toEqual({
     id: run.turn.id,
+    projectVersion,
     edits,
     files: [target],
   });

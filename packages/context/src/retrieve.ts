@@ -118,11 +118,11 @@ export function createRetrieval(workspace: ToolWorkspace) {
 export type ProjectRetrieval = ReturnType<typeof createRetrieval>;
 
 export function formatMap(retrieval: Retrieval, tokenLimit: number) {
-  const entries: string[] = [];
+  const entries: Omit<Candidate, "version">[] = [];
   const paths: string[] = [];
   let output: { item: Item; tokens: number; paths: string[] } | null = null;
   for (const { path, line, column, reason } of retrieval.candidates) {
-    const entry = `${path}:${line}:${column} ${reason}`;
+    const entry = { path, line, column, reason };
     const content = JSON.stringify({
       repositoryCandidates: [...entries, entry],
       partial: retrieval.partial || entries.length + 1 < retrieval.candidates.length,

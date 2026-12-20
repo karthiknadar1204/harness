@@ -12,10 +12,19 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CommandState } from "@repo/contracts/events";
+import { modelIdSchema } from "@repo/contracts/models";
 import { operationKeySchema } from "@repo/contracts/operations";
-import { commitCommand, openJournal, pendingRun, readCommandState, readLog } from "@repo/session";
-import { workspaceIdentity } from "@repo/workspace";
-import { executeCheck, startTool } from "../src/index.ts";
+import {
+  beginContext,
+  commitCommand,
+  finishContext,
+  openJournal,
+  pendingRun,
+  readCommandState,
+  readLog,
+} from "@repo/session";
+import { projectVersion, workspaceIdentity } from "@repo/workspace";
+import { executeCheck, inspectWorkspace, startEdit, startTool } from "../src/index.ts";
 
 async function fixture() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "harness-tools-")));
@@ -87,6 +96,77 @@ async function fixture() {
 }
 const creation = { tool: "create", path: "note.txt", text: "hello" };
 const version = { tool: "run", command: "bun", args: ["--version"], files: [], network: false };
+
+test("a saved edit must still belong to the same branch before review and at approval", async () => {
+  using t = await fixture();
+  const git = (...args: string[]) => {
+    const child = Bun.spawnSync(["git", ...args], {
+      cwd: t.root,
+      env: { HOME: t.root, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" },
+    });
+    if (!child.success) throw new Error(child.stderr.toString());
+  };
+  git("init", "-b", "main");
+  const path = "price.ts";
+  const file = join(t.root, path);
+  writeFileSync(file, "export const price = 10;");
+  t.mode("code");
+  const context = t.request(null);
+  const { workspace, signal, state, db } = context;
+  const { files } = await inspectWorkspace(
+    workspace,
+    { tool: "read", path, start: 1, end: 1 },
+    signal,
+  );
+  const callId = operationKeySchema.parse("price-change");
+  const run = beginContext(db, {
+    state,
+    key: callId,
+    cwd: "",
+    prompt: "Update the price",
+    connection: "local",
+    destination: "http://127.0.0.1:1234",
+    selection: null,
+    modelId: modelIdSchema.parse("local/tiny"),
+  });
+  if (run.kind !== "created") throw new Error(run.kind);
+  finishContext(db, run.turn, {
+    reason: "complete",
+    files,
+    projectVersion: projectVersion(workspace),
+    edits: [{ path, before: "price = 10", after: "price = 20" }],
+    events: [
+      { type: "start", seq: 1, callId },
+      { type: "text", seq: 2, callId, text: "Update price." },
+      {
+        type: "finish",
+        seq: 3,
+        callId,
+        reason: "stop",
+        usage: {
+          inputTokens: 1,
+          outputTokens: 1,
+          cacheReadTokens: null,
+          cacheWriteTokens: null,
+          reasoningTokens: null,
+          costUsd: null,
+        },
+      },
+    ],
+  });
+  const review = () => startEdit(context, { kind: "proposal", key: callId });
+  const pending = review();
+  if (pending.kind !== "review") throw new Error(pending.message);
+  git("switch", "-c", "other");
+  expect(pending.respond("approve").message).toContain("Checkout or dependencies changed");
+  expect(review()).toMatchObject({ kind: "edit", applied: null });
+  expect(readFileSync(file, "utf8")).toBe("export const price = 10;");
+  git("symbolic-ref", "HEAD", "refs/heads/main");
+  const current = review();
+  if (current.kind !== "review") throw new Error(current.message);
+  expect(current.respond("approve").message).toContain("Applied");
+  expect(readFileSync(file, "utf8")).toBe("export const price = 20;");
+});
 
 test("account privileges and project instructions cannot grant writes or command access", async () => {
   using t = await fixture();

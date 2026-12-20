@@ -38,6 +38,14 @@ test("ranked targets supply scoped guidance but require a read before citation o
   const initial = await buildContext(input);
   expect(initial.candidates).toContain(definition);
   expect(initial.candidates).toContain(caller);
+  const mapIndex = initial.manifest.findIndex((item) => item.source === "repository map");
+  const map = JSON.parse(initial.messages[mapIndex]?.content ?? "");
+  expect(map.repositoryCandidates).toContainEqual({
+    path: definition,
+    line: 1,
+    column: 17,
+    reason: "definition couponDiscount",
+  });
   const text = JSON.stringify(initial.messages);
   expect(text).toContain("Check totals.");
   expect(text).toContain("Use cents.");

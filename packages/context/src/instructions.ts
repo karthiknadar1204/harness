@@ -60,7 +60,7 @@ export function instructions(
       : mode === "code"
         ? codeAnswer
         : 'Once supported by evidence, return {"answer":"...","references":[{"path":"relative/file","start":1,"end":3}]}.',
-    "Give 1–12 references only within observed read or search ranges from this request. No citations or line numbers in the prose. Never invent paths or ranges.",
+    "Give 1–12 references within result.ranges only. Never use columns as lines. No citations or line numbers in prose. Never invent paths or ranges.",
   ].join("\n");
   return { source: "system", role: "system", content };
 }
