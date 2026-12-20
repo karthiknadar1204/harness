@@ -1,3 +1,4 @@
+export type { ActionResult, ReviewedAction } from "./action.ts";
 export { collectSources, type ProjectSource, sourceIsCurrent } from "./catalog.ts";
 export { editDiff } from "./diff.ts";
 export { type EditMessage, type EditRequest, type PendingEdit, startEdit } from "./edits.ts";

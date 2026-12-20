@@ -6,10 +6,16 @@ import {
   readEdit,
   readProposal,
   unfinishedOperations,
+  unresolvedAction,
 } from "@repo/session";
 
 export function recoveryActions(db: Database, conversationId: string) {
   const lines: string[] = [];
+  const operation = unresolvedAction(db, conversationId);
+  if (operation)
+    lines.push(
+      `Unfinished ${operation.tool} · inspect ${operation.recovery ? "/publish status" : "/actions"} ${operation.id}.`,
+    );
   const run = pendingRun(db, conversationId);
   if (run) lines.push(`Unfinished command · inspect /logs ${run} before retrying.`);
   const edit = readEdit(db, conversationId, null, "pending");

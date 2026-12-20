@@ -1,3 +1,12 @@
+export {
+  type ActionRecord,
+  actions,
+  claimAction,
+  inProgress,
+  readAction,
+  settleAction,
+  unresolvedAction,
+} from "./actions.ts";
 export { beginRun, finishRun, type ProcessOutput, pendingRun, readLog } from "./artifacts.ts";
 export { branchParent, forkConversation } from "./branches.ts";
 export {

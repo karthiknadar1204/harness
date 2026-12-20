@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import type { CommandState } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
+import { unresolvedAction } from "./actions.ts";
 import { writeActiveState } from "./command-state.ts";
 import { retireRequests } from "./erased.ts";
 import { markExpired } from "./recover.ts";
@@ -13,6 +14,8 @@ function inspect(db: Database, expected: CommandState, id: string) {
   if (!db.query("SELECT 1 FROM conversations WHERE id=?").get(id))
     throw new Error("No matching conversation in this project.");
   requireSettledWorkspace(db, id);
+  if (unresolvedAction(db, id))
+    throw new Error("Resolve outstanding actions before deletion. Inspect /actions.");
   markExpired(db);
   const unresolved = db
     .query<{ status: string; connection: string | null }, [string]>(`

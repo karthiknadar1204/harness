@@ -4,9 +4,11 @@ export {
   checkoutVersion,
   getChangedPaths,
   getGitStatus,
+  gitCommand,
   linkedWorktrees,
   ProjectChanged,
   projectVersion,
+  safeStatusConfig,
   verifiedProject,
 } from "./git.ts";
 export { outsideWorkspace, registerWorkspace, worktreeIdentity } from "./identity.ts";
