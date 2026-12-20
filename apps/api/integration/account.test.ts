@@ -129,7 +129,7 @@ test("pending, slow polling, denial and expiration cannot issue credentials", as
   expect(await (await redeem(denied.device_code)).json()).toMatchObject({ error: "access_denied" });
   const expired = await requestCode();
   await db.$client.query(
-    "UPDATE device_code SET expires_at = NOW() - interval '1 day' WHERE user_code = $1",
+    "UPDATE device_code SET expires_at = (now() AT TIME ZONE 'UTC') - interval '1 day' WHERE user_code = $1",
     [expired.user_code],
   );
   expect(await (await redeem(expired.device_code)).json()).toMatchObject({

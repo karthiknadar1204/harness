@@ -95,7 +95,7 @@ test("an expired bearer cannot read, replay or change the account preference", a
   const key = crypto.randomUUID();
   const receipt = await save(headers, key, mini);
   const expired = await db.$client.query(
-    "UPDATE session SET expires_at = clock_timestamp() - interval '1 day' WHERE id = $1",
+    "UPDATE session SET expires_at = (now() AT TIME ZONE 'UTC') - interval '1 day' WHERE id = $1",
     [owner.session.id],
   );
   expect(expired.rowCount).toBe(1);

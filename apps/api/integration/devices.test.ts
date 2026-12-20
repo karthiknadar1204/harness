@@ -78,9 +78,10 @@ test("only active sessions of the viewer are visible without private session fie
   const stranger = await signIn("device-stranger");
   const expired = await login(owner.user.id);
   const older = await login(owner.user.id);
-  await db.$client.query("UPDATE session SET expires_at=now()-interval '1 minute' WHERE token=$1", [
-    expired.token,
-  ]);
+  await db.$client.query(
+    "UPDATE session SET expires_at = (now() AT TIME ZONE 'UTC') - interval '1 minute' WHERE token = $1",
+    [expired.token],
+  );
   await db.$client.query("UPDATE session SET user_agent=$2, ip_address=$3 WHERE token=$1", [
     older.token,
     "unknown host private machine",
