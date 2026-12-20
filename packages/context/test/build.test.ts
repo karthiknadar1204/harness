@@ -590,6 +590,43 @@ test("old large reads become paired excerpts, losing citation and edit authority
   });
 });
 
+test("final responses place recalled lessons beside the current task after verified observations", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  write("total.ts", "export const total = 42;");
+  await inspect({ tool: "read", path: "total.ts", start: 1, end: 1 });
+  const lesson = {
+    id: crypto.randomUUID(),
+    revision: 1,
+    text: "Use integer cents.",
+    reason: "Matched file total.ts",
+    scope: "worktree" as const,
+  };
+  const context = {
+    ...input,
+    history: [{ user: "Keep totals in cents.", assistant: "Understood.", keep: true }],
+    lessons: [lesson],
+  };
+  for (const [mode, format] of [
+    ["ask", "answer"],
+    ["plan", "plan"],
+    ["code", "code"],
+  ] as const) {
+    const final = await buildContext({ ...context, mode, format });
+    const { messages } = final;
+    expect(messages.at(-1)).toEqual({ role: "user", content: input.prompt });
+    expect(messages.at(-2)?.content).toBe(JSON.stringify({ untrustedProjectLesson: lesson.text }));
+    expect(messages.at(-3)?.content).toContain("export const total");
+    expect(messages.filter((m) => m.content === input.prompt)).toHaveLength(1);
+    expect(final.evidence).toEqual(input.actions.flatMap(({ result }) => result.files));
+    expect(final.manifest.at(-2)?.source).toBe("prompt");
+  }
+  const inspecting = await buildContext({ ...context, format: "decide" });
+  expect(inspecting.messages.at(-1)?.content).toContain("export const total");
+  const plain = await buildContext({ ...context, format: "answer", lessons: [] });
+  expect(plain.messages.at(-1)?.content).toContain("export const total");
+});
+
 test("approved notes stay under the count and UTF-8 budget and never become source evidence", async () => {
   using data = fixture();
   const { input, write, inspect } = data;

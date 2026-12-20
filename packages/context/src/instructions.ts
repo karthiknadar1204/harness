@@ -27,13 +27,17 @@ const examples = [
   { tool: "git-status" },
 ] satisfies Inspection[];
 
+export function finalResponse(format: GenerationRequest["format"]) {
+  return format === "answer" || format === "plan" || format === "code";
+}
+
 export function instructions(
   mode: GenerationRequest["mode"],
   inspected: boolean,
   format: GenerationRequest["format"],
 ): Item {
   const plan = mode === "plan" && format !== undefined;
-  const final = format === "answer" || format === "plan" || format === "code";
+  const final = finalResponse(format);
   const content = [
     plan
       ? "Plan mode. Provide concrete changes, dependencies, risks, checks and references. Use separate fields. The terminal adds the headings."

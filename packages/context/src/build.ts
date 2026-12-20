@@ -4,6 +4,7 @@ import { filterSecrets } from "@repo/policy";
 import { inspectWorkspace, sourceIsCurrent, type ToolWorkspace } from "@repo/tools";
 import { ProjectChanged, projectVersion, workspaceIdentity } from "@repo/workspace";
 import type { Item } from "./budget.ts";
+import { finalResponse } from "./instructions.ts";
 import { contextManifest, type Manifest } from "./manifest.ts";
 import { recallItems } from "./memory.ts";
 import { prefix } from "./prefix.ts";
@@ -208,16 +209,13 @@ export async function assembleContext(input: ContextInput, policy: { maskOlderRe
     if (!sourceIsCurrent(workspace, file)) throw new ProjectChanged("Excerpt source changed.");
     checked.set(file.path, file.version);
   }
+  const task = [...memory.items, ...selected, user];
+  const turn =
+    memory.items.length && finalResponse(input.format)
+      ? [...observations.items, ...task]
+      : [...task, ...observations.items];
   return {
-    ...manifest.assemble([
-      ...items,
-      ...memory.items,
-      ...prior,
-      ...required,
-      ...selected,
-      user,
-      ...observations.items,
-    ]),
+    ...manifest.assemble([...items, ...prior, ...required, ...turn]),
     evidence: observations.evidence,
     memory: memory.uses,
     reads: observations.reads,
