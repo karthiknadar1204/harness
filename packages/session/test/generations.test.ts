@@ -13,6 +13,7 @@ import {
   commitCommand,
   contextHistory,
   finishContext,
+  forkConversation,
   lastContext,
   listUsage,
   openJournal,
@@ -20,6 +21,7 @@ import {
   readGeneration,
   readProposal,
   recordContextStep,
+  resumeConversation,
 } from "../src/index.ts";
 
 async function fixture() {
@@ -192,6 +194,15 @@ test("context steps share one parent, replay one verified answer and keep provid
   expect(contextHistory(reopened, { ...scope, destination: "other" })).toEqual([]);
   expect(approvePlan(reopened, scope.conversationId, run.turn.id)).toBe(false);
   expect(listUsage(reopened, scope.conversationId)).toHaveLength(2);
+  const branch = forkConversation(reopened, input.state);
+  const branchScope = { ...scope, conversationId: branch.conversationId };
+  expect(contextHistory(db, branchScope)).toMatchObject([
+    { user: "test", assistant: "answer", approved: false },
+  ]);
+  expect(contextHistory(db, { ...branchScope, destination: "other" })).toEqual([]);
+  expect(listUsage(db, branch.conversationId)).toEqual([]);
+  expect(lastContext(db, branch.conversationId)).toBeNull();
+  expect(resumeConversation(reopened, input.state.conversationId, branch)).toEqual(input.state);
   expect(beginContext(reopened, { ...context, state: nextConversation(db) }).kind).toBe("replay");
 });
 

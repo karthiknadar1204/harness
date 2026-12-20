@@ -1,4 +1,5 @@
 export { beginRun, finishRun, type ProcessOutput, pendingRun, readLog } from "./artifacts.ts";
+export { branchParent, forkConversation } from "./branches.ts";
 export {
   type Checkpoint,
   closeEdit,
@@ -23,6 +24,7 @@ export {
 export { type AccountScope, openAccountJournal, openJournal } from "./db.ts";
 export { recordDecision, type ToolDecision } from "./decisions.ts";
 export { listEvents } from "./events.ts";
+export { conversationExport, type ExportFormat } from "./export.ts";
 export {
   beginGeneration,
   type Connection,
@@ -40,6 +42,12 @@ export {
   submitTurn,
 } from "./operations.ts";
 export {
+  conversationHistory,
+  conversationSummary,
+  historyRecord,
+  listConversations,
+} from "./queries.ts";
+export {
   type Attempt,
   cancelOperation,
   finishAttempt,
@@ -48,8 +56,14 @@ export {
   recoverExpired,
   startAttempt,
   startStep,
+  unfinishedOperations,
 } from "./recover.ts";
 export { readReport, saveReport } from "./reports.ts";
+export { requireCurrentConversation, resumeConversation } from "./resume.ts";
+export { prepareDeletion } from "./retention.ts";
+export { beginReview, dismissReview, pendingReviews } from "./reviews.ts";
+export { searchHistory } from "./search.ts";
+export type { HistoryEntry } from "./transcript.ts";
 export {
   appendGeneration,
   listUsage,

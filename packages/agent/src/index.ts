@@ -5,5 +5,6 @@ export { createSubmission, type Submission } from "./identity.ts";
 export { type InferenceBudget, inferenceBudget } from "./limits.ts";
 export { runContext } from "./loop.ts";
 export { repairSession } from "./repair.ts";
+export { recoveryActions } from "./resume.ts";
 export { ConversationChanged, runGeneration } from "./run.ts";
 export type { AgentMode } from "./types.ts";

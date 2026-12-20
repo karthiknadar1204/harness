@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { requireScope } from "./db.ts";
 import { appendState } from "./events.ts";
 import { immediate } from "./transaction.ts";
 
@@ -154,5 +155,19 @@ export function cancelOperation(db: Database, id: string) {
     if (!changed.changes) return false;
     appendState(db, id, null);
     return true;
+  });
+}
+
+export function unfinishedOperations(db: Database, conversationId: string) {
+  return immediate(db, () => {
+    requireScope(db, "project");
+    markExpired(db);
+    return db
+      .query<{ id: string; kind: string; status: string; attempt: number }, [string]>(
+        `SELECT id,kind,status,attempt FROM operations
+       WHERE conversation_id=? AND status IN ('claimed','running','uncertain')
+       ORDER BY created_at DESC,rowid DESC LIMIT 20`,
+      )
+      .all(conversationId);
   });
 }

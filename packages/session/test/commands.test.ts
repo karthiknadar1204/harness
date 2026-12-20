@@ -20,17 +20,23 @@ import {
   closeEdit,
   commitCommand,
   commitEditFile,
+  conversationHistory,
   finishRun,
+  forkConversation,
+  historyRecord,
+  listConversations,
   listModelChanges,
   openAccountJournal,
   openJournal,
   pendingRun,
+  prepareDeletion,
   readCommandState,
   readEdit,
   readLog,
   readReport,
   recentInputs,
   recordDecision,
+  resumeConversation,
   saveEdit,
   saveReport,
   submitTurn,
@@ -662,4 +668,54 @@ test("v8 upgrades retain approved edits and keep subsequent verification reports
   expect(() => saveReport(db, { ...second, mode: "code" }, action.id, "overwrite")).toThrow();
   db.exec("UPDATE verification_reports SET report='changed'");
   expect(() => readReport(reopened, conversationId, null)).toThrow("changed");
+});
+
+test("a v9 upgrade restores inactive checkpoints and refuses stale or corrupt selections", async () => {
+  const settings = fixture();
+  const old = await openJournal(settings);
+  commitCommand(old, select);
+  const parent = readCommandState(old);
+  commitCommand(old, next);
+  const current = readCommandState(old);
+  old.exec(
+    "DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; PRAGMA user_version=9",
+  );
+  old.close();
+  using db = await openJournal(settings);
+  expect(listConversations(db, 10, 0).map((x) => x.conversationId)).toEqual([
+    current.conversationId,
+    parent.conversationId,
+  ]);
+  expect(resumeConversation(db, parent.conversationId, current)).toEqual(parent);
+  expect(() => forkConversation(db, current)).toThrow("changed");
+  expect(() => resumeConversation(db, crypto.randomUUID(), parent)).toThrow("unavailable");
+  db.run("UPDATE command_runs SET digest='corrupt' WHERE conversation_id=?", [
+    current.conversationId,
+  ]);
+  expect(() => resumeConversation(db, current.conversationId, parent)).toThrow("changed");
+  expect(readCommandState(db)).toEqual(parent);
+});
+
+test("nested forks retain exact bounded messages and drop references when a source is erased", async () => {
+  using db = await openJournal(fixture());
+  const content = "😀".repeat(750);
+  commitCommand(
+    db,
+    request("first", content, "prompt", (state) => state),
+  );
+  const initial = readCommandState(db);
+  const branch = forkConversation(db, initial);
+  const child = forkConversation(db, branch);
+  const [record] = conversationHistory(db, child.conversationId);
+  if (!record) throw new Error("Missing inherited prompt.");
+  const part = historyRecord(db, child.conversationId, record.id, 1);
+  expect(part.pages).toBe(2);
+  expect(Buffer.byteLength(part.text)).toBe(2048);
+  expect(part.text + historyRecord(db, child.conversationId, record.id, 2).text).toBe(content);
+  expect(() => historyRecord(db, child.conversationId, record.id, 3)).toThrow("page");
+  prepareDeletion(db, child, branch.conversationId).respond();
+  expect(conversationHistory(db, child.conversationId)).toEqual([record]);
+  prepareDeletion(db, child, initial.conversationId).respond();
+  expect(conversationHistory(db, child.conversationId)).toEqual([]);
+  expect(readCommandState(db)).toEqual(child);
 });

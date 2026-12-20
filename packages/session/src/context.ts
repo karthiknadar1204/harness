@@ -144,11 +144,21 @@ type Scope = { conversationId: string; connection: string; destination: string }
 export function contextHistory(db: Database, scope: Scope) {
   const rows = db
     .query<Saved & { prompt: string; approved_at: number | null }, [string, string, string]>(`
- WITH history AS (
+ WITH visible AS (
+ SELECT prompt,result,result_digest,approved_at,created_at,rowid AS position
+ FROM context_runs WHERE conversation_id=?1 AND connection=?2 AND destination=?3
+ UNION ALL
+ SELECT c.prompt,c.result,c.result_digest,NULL,c.created_at,c.rowid
+ FROM conversation_entries e JOIN context_runs c
+   ON c.operation_id=substr(e.entry_id,8) AND c.conversation_id=e.source_id
+ WHERE e.conversation_id=?1 AND e.entry_id LIKE 'answer-%' AND c.connection=?2 AND c.destination=?3
+   AND EXISTS (SELECT 1 FROM conversation_entries t WHERE t.conversation_id=?1
+     AND t.source_id=e.source_id AND t.entry_id='turn-'||c.operation_id)
+ ), history AS (
  SELECT prompt,result,result_digest,approved_at,
- row_number() OVER(ORDER BY created_at DESC,rowid DESC) AS recency,
- row_number() OVER(ORDER BY approved_at DESC,rowid DESC) AS approval
- FROM context_runs WHERE conversation_id=? AND connection=? AND destination=? AND result IS NOT NULL AND json_extract(result,'$.reason')='complete')
+ row_number() OVER(ORDER BY created_at DESC,position DESC) AS recency,
+ row_number() OVER(ORDER BY approved_at DESC,position DESC) AS approval
+ FROM visible WHERE result IS NOT NULL AND json_extract(result,'$.reason')='complete')
  SELECT prompt,result,result_digest,CASE WHEN approval=1 THEN approved_at END AS approved_at
  FROM history WHERE recency<=6 OR (approval=1 AND approved_at IS NOT NULL) ORDER BY recency`)
     .all(scope.conversationId, scope.connection, scope.destination);
