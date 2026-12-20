@@ -7,7 +7,12 @@ import {
 import type { ModelId, ModelSelection } from "@repo/contracts/models";
 import { fingerprint, operationKeySchema } from "@repo/contracts/operations";
 import { filterSecrets } from "@repo/policy";
-import { type Attempt, type ContextResult, recordContextStep } from "@repo/session";
+import {
+  type Attempt,
+  type ContextResult,
+  type GenerationInput,
+  recordContextStep,
+} from "@repo/session";
 import { type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { projectVersion } from "@repo/workspace";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
@@ -23,9 +28,15 @@ type Options = RunOptions & {
 };
 type Handoff = Awaited<ReturnType<typeof buildHandoff>>;
 type Failure = { error: Extract<GenerationEvent, { type: "error" }>["code"] };
-type Finding = ReturnType<typeof verifiedAnswer> & { usage: Usage };
+type Finding = ReturnType<typeof verifiedAnswer>;
+type Completed = { finding: Finding | null; usage: Usage };
+type Investigation = {
+  request: Parameters<typeof buildHandoff>[0]["investigation"];
+  finding: Finding | null;
+};
 
 type Child = {
+  task: Investigation;
   turn: Attempt;
   version: string;
   position: number;
@@ -34,39 +45,67 @@ type Child = {
   outputBytes: number;
 };
 
-async function investigate(input: Options, child: Child): Promise<Finding | Failure> {
-  const { db, provider, destination, modelId, state, key, budget, workspace } = input;
-  const { turn, version, position, handoff, cost, outputBytes } = child;
-  const { messages, budget: report, manifest, decisions, action, result, file } = handoff;
+function validateFinding(
+  workspace: ToolWorkspace,
+  file: Handoff["file"],
+  raw: string,
+  managed: boolean,
+): Finding | Failure | null {
+  if (!verifyEvidence(workspace, file)) return { error: "stale" };
+  try {
+    const response = managed
+      ? parseManagedResponse(raw, "ask", "answer")
+      : parseResponse(raw, "ask");
+    if (!("answer" in response)) return { error: "denied" };
+    const answer = filterSecrets(response.answer);
+    if (answer.includes("[REDACTED]") && !/[\p{L}\p{N}]/u.test(answer.replaceAll("[REDACTED]", "")))
+      return null;
+    const verified = verifiedAnswer(workspace, { ...response, answer }, [file]);
+    return { ...verified, text: filterSecrets(verified.text) };
+  } catch {
+    return null;
+  }
+}
+
+export function delegationInput(
+  input: Options,
+  turn: Attempt,
+  position: number,
+  handoff: Handoff,
+): GenerationInput {
+  const { provider, destination, modelId, state, key, prompt } = input;
   const callId = operationKeySchema.parse(`delegate-${fingerprint({ key, position })}`);
-  const request = generationRequestSchema.parse({
-    callId,
-    modelId,
-    mode: state.mode,
-    purpose: "context",
-    activity: "delegation",
-    messages,
-    maxOutputTokens: report.output,
-    tools: false,
-    ...(provider.kind === "managed" ? { format: "answer" } : {}),
-  });
+  return {
+    key: callId,
+    state,
+    prompt,
+    destination,
+    connection: provider.kind,
+    selection: null,
+    parent: { turn, position },
+    request: generationRequestSchema.parse({
+      callId,
+      modelId,
+      mode: state.mode,
+      purpose: "context",
+      activity: "delegation",
+      messages: handoff.messages,
+      maxOutputTokens: handoff.budget.output,
+      tools: false,
+      ...(provider.kind === "managed" ? { format: "answer" } : {}),
+    }),
+  };
+}
+
+async function investigate(input: Options, child: Child): Promise<Completed | Failure> {
+  const { db, provider, modelId, budget, workspace } = input;
+  const { turn, version, position, handoff, cost, outputBytes } = child;
+  const { budget: report, manifest, decisions, action, result, file } = handoff;
+  const generation = delegationInput(input, turn, position, handoff);
+  const { callId } = generation.request;
   const cancel = new AbortController();
   const signal = AbortSignal.any([input.signal, cancel.signal]);
-  const stream = streamCall(
-    db,
-    provider,
-    {
-      key: callId,
-      state,
-      prompt: input.prompt,
-      destination,
-      connection: provider.kind,
-      selection: null,
-      parent: { turn, position },
-      request,
-    },
-    signal,
-  );
+  const stream = streamCall(db, provider, generation, signal);
   let raw = "";
   let error: Failure["error"] | null = null;
   let bytes = 0;
@@ -102,18 +141,9 @@ async function investigate(input: Options, child: Child): Promise<Finding | Fail
   }
   if (error) return { error };
   if (!usage) return { error: "uncertain" };
-  if (!verifyEvidence(workspace, file)) return { error: "stale" };
-  try {
-    const response =
-      provider.kind === "managed"
-        ? parseManagedResponse(raw, "ask", "answer")
-        : parseResponse(raw, "ask");
-    if (!("answer" in response)) return { error: "denied" };
-    const answer = verifiedAnswer(workspace, response, [file]);
-    return { ...answer, text: filterSecrets(answer.text), usage };
-  } catch {
-    return { error: "invalid_response" };
-  }
+  const finding = validateFinding(workspace, file, raw, provider.kind === "managed");
+  if (finding && "error" in finding) return finding;
+  return { finding, usage };
 }
 
 export async function delegate(
@@ -127,63 +157,90 @@ export async function delegate(
   const count = requests.length;
   const window = Math.floor(capacity.contextWindow / count);
   const outputTokens = Math.floor(capacity.outputTokens / count);
-  const outputBytes = Math.floor((limits.outputBytes - budget.bytes) / count);
   if (!window || !outputTokens) return { error: "context_limit" };
-  if (
-    budget.steps + count > limits.steps ||
-    budget.actions + count > limits.actions ||
-    outputBytes < 1
-  )
-    return { error: "limit" };
   signal.throwIfAborted();
   const version = projectVersion(workspace);
-  const children: Child[] = [];
-  for (const investigation of requests) {
-    const handoff = await buildHandoff({
-      workspace,
-      investigation,
-      window,
-      outputTokens,
-      managed: provider.kind === "managed",
-      signal,
-    }).catch((error: unknown) => {
-      signal.throwIfAborted();
-      if (error instanceof ContextLimitError) throw error;
-      return null;
-    });
-    if (!handoff) return { error: "denied" };
-    const cost = reserveCost(selection?.model ?? null, handoff.budget.estimated, outputTokens);
-    children.push({ turn, version, position: children.length + 1, handoff, cost, outputBytes });
-  }
-  const cost = children.reduce((sum, child) => sum + child.cost, budget.spent);
-  if (!(cost <= limits.usd)) return { error: "limit" };
+  const tasks: Investigation[] = requests.map((request) => ({ request, finding: null }));
+  const calls: Usage[] = [];
+  const evidence: Handoff["file"][] = [];
   const current = () =>
     projectVersion(workspace) === version &&
-    children.every(({ handoff }) => verifyEvidence(workspace, handoff.file));
-  if (!current()) return { error: "stale" };
-  signal.throwIfAborted();
-  budget.actions += count;
-  budget.steps += count;
-  budget.spent = cost;
-  const outcomes = await Promise.allSettled(children.map((child) => investigate(input, child)));
-  signal.throwIfAborted();
-  if (!current()) return { error: "stale" };
-  if (budget.spent > limits.usd) return { error: "limit" };
-  const findings: Finding[] = [];
-  for (const outcome of outcomes) {
-    if (outcome.status === "rejected") throw outcome.reason;
-    if ("error" in outcome.value) return outcome.value;
-    findings.push(outcome.value);
+    evidence.every((file) => verifyEvidence(workspace, file));
+
+  for (const correction of [false, true]) {
+    const pending = tasks.filter((task) => !task.finding);
+    if (!pending.length) break;
+    const outputBytes = Math.floor((limits.outputBytes - budget.bytes) / pending.length);
+    if (
+      budget.steps + pending.length > limits.steps ||
+      budget.actions + pending.length > limits.actions ||
+      outputBytes < 1
+    ) {
+      if (correction) break;
+      return { error: "limit" };
+    }
+    const children: Child[] = [];
+    for (const task of pending) {
+      const handoff = await buildHandoff({
+        workspace,
+        investigation: task.request,
+        window,
+        outputTokens,
+        managed: provider.kind === "managed",
+        correction,
+        signal,
+      }).catch((error: unknown) => {
+        signal.throwIfAborted();
+        if (error instanceof ContextLimitError && !correction) throw error;
+        return null;
+      });
+      if (!handoff) {
+        if (correction) continue;
+        return { error: "denied" };
+      }
+      const cost = reserveCost(selection?.model ?? null, handoff.budget.estimated, outputTokens);
+      const position = calls.length + children.length + 1;
+      evidence.push(handoff.file);
+      children.push({ turn, version, position, handoff, cost, outputBytes, task });
+    }
+    if (!current()) return { error: "stale" };
+    const cost = children.reduce((sum, child) => sum + child.cost, budget.spent);
+    if (!(cost <= limits.usd)) {
+      if (correction) break;
+      return { error: "limit" };
+    }
+    signal.throwIfAborted();
+    budget.actions += children.length;
+    budget.steps += children.length;
+    budget.spent = cost;
+    const outcomes = await Promise.allSettled(
+      children.map(async (child) => {
+        const result = await investigate(input, child);
+        if ("error" in result) return result;
+        child.task.finding = result.finding;
+        calls.push(result.usage);
+      }),
+    );
+    signal.throwIfAborted();
+    if (!current()) return { error: "stale" };
+    if (budget.spent > limits.usd) return { error: "limit" };
+    for (const outcome of outcomes) {
+      if (outcome.status === "rejected") throw outcome.reason;
+      if (outcome.value) return outcome.value;
+    }
   }
-  const text = findings
-    .map(
-      (finding, index) => `Investigation ${index + 1} · ${finding.files[0]?.path}\n${finding.text}`,
-    )
+  if (!tasks.some((task) => task.finding)) return { error: "invalid_response" };
+  const text = tasks
+    .map(({ finding, request }, index) => {
+      const title = `Investigation ${index + 1}`;
+      if (!finding) return `${title} · No verified answer.`;
+      return `${title} · ${filterSecrets(request.action.path)}\n${finding.text}`;
+    })
     .join("\n\n");
   return {
     reason: "investigated",
     projectVersion: version,
-    files: findings.flatMap((finding) => finding.files),
+    files: tasks.flatMap(({ finding }) => finding?.files ?? []),
     events: [
       { type: "start", callId: key, seq: 1 },
       { type: "text", callId: key, seq: 2, text },
@@ -192,7 +249,7 @@ export async function delegate(
         callId: key,
         seq: 3,
         reason: "stop",
-        usage: totalUsage(findings.map((finding) => finding.usage)),
+        usage: totalUsage(calls),
       },
     ],
   };

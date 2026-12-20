@@ -54,6 +54,7 @@ test("each request includes only the selected range and filtered question, with 
       outputTokens: 768,
       signal: AbortSignal.timeout(5000),
       managed: true,
+      correction: false,
       investigation: investigation("/delegate tax.ts:2-3 api_key=personal | fee.ts deliveryFee"),
     };
     const saved = await buildHandoff(options);
@@ -75,6 +76,15 @@ test("each request includes only the selected range and filtered question, with 
     expect(saved.budget.schema).toBeGreaterThan(0);
     expect(saved.budget.estimated).toBe(saved.manifest.reduce((n, item) => n + item.tokens, 0));
     expect(saved.file).toMatchObject({ path: "tax.ts", start: 2, end: 3 });
+    const correction = await buildHandoff({ ...options, correction: true });
+    expect(correction.messages[1]).toEqual(saved.messages[1]);
+    expect(correction.messages[0]?.content).toContain("fully redacted");
+    expect(correction.budget.estimated).toBeGreaterThan(saved.budget.estimated);
+    expect(correction.messages[1]?.content).toContain(
+      JSON.stringify({
+        result: { references: [{ path: "tax.ts", start: 2, end: 3 }], answer: "" },
+      }),
+    );
     const local = await buildHandoff({ ...options, managed: false });
     expect(local.budget.schema).toBe(0);
     expect(local.budget.estimated).toBeLessThan(saved.budget.estimated);

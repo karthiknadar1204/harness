@@ -2,14 +2,18 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRetrieval } from "@repo/context";
+import { buildHandoff, createRetrieval, parseInvestigations } from "@repo/context";
 import { modelIdSchema } from "@repo/contracts/models";
 import { fingerprint, operationKeySchema } from "@repo/contracts/operations";
 import { bundledCatalogue } from "@repo/models/catalogue";
 import { localProvider } from "@repo/models/provider";
 import {
+  appendGeneration,
+  beginContext,
+  beginGeneration,
   contextHistory,
   conversationHistory,
+  finishContext,
   lastContext,
   listUsage,
   openJournal,
@@ -18,6 +22,7 @@ import {
 } from "@repo/session";
 import { sourceStatus } from "@repo/tools";
 import { workspaceIdentity } from "@repo/workspace";
+import { delegate, delegationInput } from "../src/delegate.ts";
 import { inferenceBudget, limits } from "../src/limits.ts";
 import { runContext } from "../src/loop.ts";
 
@@ -112,6 +117,124 @@ test("the whole pair is checked before dispatch, including the second source and
   expect(unfinishedOperations(p.db, input.state.conversationId)).toEqual([]);
   expect(p.usage()).toEqual([]);
   expect(p.snapshot()).toEqual(before);
+});
+
+async function replayInvestigations(
+  input: Awaited<ReturnType<typeof project>>["input"],
+  entries: { index: number; text: string }[],
+) {
+  const { db, workspace, signal, prompt, localWindow, state } = input;
+  const run = beginContext(db, { ...input, connection: "local", cwd: "" });
+  if (run.kind !== "created") throw new Error(run.kind);
+  const requests = parseInvestigations(prompt);
+  if (!requests) throw new Error("Missing investigations.");
+  for (const [offset, entry] of entries.entries()) {
+    const investigation = requests[entry.index];
+    if (!investigation) throw new Error("Missing source.");
+    const handoff = await buildHandoff({
+      workspace,
+      investigation,
+      window: localWindow / requests.length,
+      outputTokens: limits.outputTokens / requests.length,
+      managed: false,
+      correction: offset >= requests.length,
+      signal,
+    });
+    const generation = beginGeneration(db, delegationInput(input, run.turn, offset + 1, handoff));
+    if (generation.kind !== "created") throw new Error(generation.kind);
+    const { lease } = generation;
+    const { callId } = lease;
+    appendGeneration(db, lease, { type: "start", callId, seq: 1 });
+    appendGeneration(db, lease, { type: "text", callId, seq: 2, text: entry.text });
+    appendGeneration(db, lease, {
+      type: "finish",
+      callId,
+      seq: 3,
+      reason: "stop",
+      usage: {
+        inputTokens: 120,
+        outputTokens: 20,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        reasoningTokens: null,
+        costUsd: "0.001",
+      },
+    });
+  }
+  const result = await delegate(input, run.turn, {
+    contextWindow: localWindow,
+    outputTokens: limits.outputTokens,
+  });
+  if ("error" in result) return result;
+  finishContext(db, run.turn, result);
+  expect(await Array.fromAsync(runContext(input))).toEqual(result.events);
+  expect(unfinishedOperations(db, state.conversationId)).toEqual([]);
+  return result;
+}
+
+function answer(path: string, answer: string) {
+  return JSON.stringify({ answer, references: [{ path, start: 1, end: 1 }] });
+}
+
+test("a fully filtered answer gets one new call and usage includes the failed answer", async () => {
+  using p = await project();
+  const entries = [
+    { index: 0, text: answer("price.ts", "token=hidden-value") },
+    { index: 1, text: answer("fee.ts", "The delivery fee is 499.\npassword=hidden-value") },
+    { index: 0, text: answer("price.ts", "Divide by 100.") },
+  ];
+  const result = await replayInvestigations(p.input, entries);
+  if ("error" in result) throw new Error(result.error);
+  expect(result.files.map(({ path }) => path)).toEqual(["price.ts", "fee.ts"]);
+  expect(result.events[1]).toMatchObject({
+    type: "text",
+    text: "Investigation 1 · price.ts\nDivide by 100.\n\nReferences\nprice.ts:1-1\n\nInvestigation 2 · fee.ts\nThe delivery fee is 499.\n[REDACTED]\n\nReferences\nfee.ts:1-1",
+  });
+  expect(result.events.at(-1)).toMatchObject({
+    type: "finish",
+    usage: { inputTokens: 360, outputTokens: 60, costUsd: "0.003000000000000000" },
+  });
+  expect(p.input.budget).toMatchObject({
+    steps: 3,
+    actions: 3,
+    spent: 0.003,
+    bytes: entries.reduce((total, entry) => total + Buffer.byteLength(entry.text), 0),
+  });
+  const steps = lastContext(p.db, p.input.state.conversationId)?.steps;
+  expect(steps?.map((step) => step.actions[0]?.action)).toEqual([
+    { tool: "read", path: "price.ts", start: 1, end: 1 },
+    { tool: "read", path: "fee.ts", start: 1, end: 1 },
+    { tool: "read", path: "price.ts", start: 1, end: 1 },
+  ]);
+  expect(new Set(p.usage().map((row) => row.callId)).size).toBe(3);
+});
+
+test("a rejected correction cannot cite a sibling, and its valid sibling survives", async () => {
+  using p = await project();
+  const result = await replayInvestigations(p.input, [
+    { index: 0, text: answer("price.ts", "Divide by 100.") },
+    { index: 1, text: answer("fee.ts", "See fee.ts:1") },
+    { index: 1, text: answer("price.ts", "Unverified") },
+  ]);
+  if ("error" in result) throw new Error(result.error);
+  expect(result.files.map(({ path }) => path)).toEqual(["price.ts"]);
+  expect(result.events[1]).toMatchObject({
+    type: "text",
+    text: "Investigation 1 · price.ts\nDivide by 100.\n\nReferences\nprice.ts:1-1\n\nInvestigation 2 · No verified answer.",
+  });
+  expect(p.usage()).toHaveLength(3);
+});
+
+test("an exhausted step budget blocks corrections and redacted answers never count as evidence", async () => {
+  using p = await project();
+  p.input.budget.steps = limits.steps - 2;
+  const result = await replayInvestigations(p.input, [
+    { index: 0, text: answer("price.ts", "```\n[REDACTED]\n[REDACTED]\n```") },
+    { index: 1, text: '{"answer":"Incomplete' },
+  ]);
+  expect(result).toEqual({ error: "invalid_response" });
+  expect(p.input.budget.steps).toBe(limits.steps);
+  expect(p.usage()).toHaveLength(2);
 });
 
 if (endpoint && local) {
