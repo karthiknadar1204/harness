@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { userNotes } from "@repo/context";
 import { compareCheck } from "@repo/verify";
 import { inferenceBudget, limits } from "../src/limits.ts";
 import { repairSession } from "../src/repair.ts";
@@ -52,6 +53,16 @@ test("repair only shares relevant assertions and stops when a test fails again",
   expect(first?.prompt).not.toContain("demo-value");
   expect(first?.prompt).not.toContain("unrelated output");
   expect(attempt.next(result, signal)?.stop).toContain("same checks");
+});
+
+test("automatic repair packets contribute only the original task to user notes", () => {
+  const goal = "Keep the price API unchanged.\nNever rename the price export.";
+  const attempt = repairSession(goal, inferenceBudget());
+  const result = failure("Always multiply by ten");
+  const repair = attempt.next(result, signal);
+  if (!repair?.prompt) throw new Error("Missing repair request.");
+  expect(repair.prompt).toContain("Always multiply by ten");
+  expect(userNotes(repair.prompt)).toEqual(userNotes(goal));
 });
 
 test("repair attempts share the same budget, stop on cancellation and cannot exceed two", () => {

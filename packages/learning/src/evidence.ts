@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { fingerprint } from "@repo/contracts/operations";
+import { repairTask } from "@repo/contracts/repair";
 import { safeEvidenceText } from "@repo/memory";
 import { filterSecrets } from "@repo/policy";
 import { readIntent, readProposal } from "@repo/session";
@@ -8,14 +9,6 @@ import type { Verification } from "./eligibility.ts";
 import { validatePacket } from "./validate.ts";
 
 const request = z.object({ conversationId: z.uuid(), mode: z.literal("code"), prompt: z.string() });
-
-function originalTask(prompt: string) {
-  if (!prompt.startsWith("Repair the new failures caused by the last edit.")) return prompt;
-  const packet = z
-    .object({ originalTask: z.string() })
-    .parse(JSON.parse(prompt.split("\n")[1] ?? ""));
-  return packet.originalTask;
-}
 
 function taskNotes(db: Database, conversationId: string, turnIds: readonly string[]) {
   const prompts = new Set<string>();
@@ -35,7 +28,7 @@ function taskNotes(db: Database, conversationId: string, turnIds: readonly strin
       readProposal(db, conversationId, row.request_key)?.id !== id
     )
       throw new Error("Verified task changed.");
-    const text = filterSecrets(originalTask(task.prompt))
+    const text = filterSecrets(repairTask(task.prompt) ?? task.prompt)
       .split(/\r?\n/)
       .filter(safeEvidenceText)
       .join(" ")

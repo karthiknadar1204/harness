@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { repairTask } from "@repo/contracts/repair";
 import {
   type ContextSummary,
   contextSummarySchema,
@@ -24,21 +25,7 @@ function clean(text: string) {
 }
 
 function originalRequest(prompt: string) {
-  if (prompt.startsWith("Repair the new failures caused by the last edit.")) {
-    try {
-      const data: unknown = JSON.parse(prompt.split("\n")[1] ?? "");
-      if (
-        data &&
-        typeof data === "object" &&
-        "originalTask" in data &&
-        typeof data.originalTask === "string"
-      )
-        return clean(data.originalTask);
-    } catch {
-      return clean(prompt.split("\n")[0] ?? "");
-    }
-  }
-  return clean(prompt.replace(/^\s*@history:[\w-]+(?::\d+)?\s+/, ""));
+  return clean(repairTask(prompt) ?? prompt.replace(/^\s*@history:[\w-]+(?::\d+)?\s+/, ""));
 }
 
 export function standingInstruction(line: string) {

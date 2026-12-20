@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 import { commandInputSchema } from "@repo/contracts/events";
 import type { GenerationEvent } from "@repo/contracts/generations";
 import { fingerprint, operationKeySchema, statusSchema } from "@repo/contracts/operations";
+import { repairTask } from "@repo/contracts/repair";
 import { filterSecrets } from "@repo/policy";
 import { z } from "zod";
 import { readEdit } from "./checkpoints.ts";
@@ -110,7 +111,7 @@ function* turns(db: Database, conversationId: string): Generator<HistoryEntry> {
       throw new Error("The saved turn has changed.");
     const id = z.uuid().parse(row.id);
     const outcome = statusSchema.parse(row.status);
-    const repair = prompt.startsWith("Repair the new failures caused by the last edit.");
+    const repair = repairTask(prompt) !== null;
     yield {
       id: `turn-${id}`,
       at: row.at,

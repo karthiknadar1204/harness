@@ -14,6 +14,7 @@
     "./operations": "./src/operations.ts",
     "./models": "./src/models.ts",
     "./preferences": "./src/preferences.ts",
+    "./repair": "./src/repair.ts",
     "./generations": "./src/generations.ts",
     "./learning": "./src/learning.ts"
   },

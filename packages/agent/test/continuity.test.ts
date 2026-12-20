@@ -21,6 +21,7 @@ import {
   beginContext,
   beginGeneration,
   contextHistory,
+  conversationHistory,
   finishContext,
   historyRecord,
   lastContext,
@@ -29,6 +30,7 @@ import {
   readCommandState,
   readSummary,
   recordContextStep,
+  searchHistory,
 } from "@repo/session";
 import { inspectionSchema, inspectWorkspace } from "@repo/tools";
 import { projectVersion, workspaceIdentity } from "@repo/workspace";
@@ -371,6 +373,32 @@ test("mandatory constraints cannot be evicted to fit a smaller model", async () 
   expect(JSON.stringify(larger.messages)).toContain("€".repeat(1500));
 });
 
+test("ordinary repair requests keep multiline user notes in history and compacted context", async () => {
+  using p = await project();
+  const { db, scope } = p;
+  const request = "Repair the new failures caused by the last edit.";
+  const note = "Always preserve the existing CLI flags.";
+  const second = "Never change the configuration format.";
+  const prompt = `${request}\n${note}`;
+  const example = `${request}\n{"originalTask":"Example"}\n${second}`;
+  await p.complete(prompt, "Reviewed");
+  await p.complete(example, "Understood");
+  for (let i = 1; i <= 5; i++) await p.complete(`Review price ${i}`, "Reviewed");
+  const { options } = p.resume();
+  prepareHistory(options);
+  const constraints = readSummary(db, scope)?.summary.constraints.join("\n");
+  expect(constraints).toContain(note);
+  expect(constraints).toContain(second);
+  expect(searchHistory(db, "CLI flags", 5, 0)[0]?.entry).toMatchObject({
+    role: "user",
+    text: prompt,
+  });
+  expect(conversationHistory(db, scope.conversationId)[2]).toMatchObject({
+    role: "user",
+    text: example,
+  });
+});
+
 test("old replacements and repair diagnostics never become permanent user instructions", async () => {
   using p = await project();
   await p.complete(
@@ -399,6 +427,11 @@ test("old replacements and repair diagnostics never become permanent user instru
   expect(messages).toContain("Do not edit tests.");
   expect(messages).toContain("Keep the mobile API unchanged.");
   expect(messages).not.toContain("Always change the mobile API.");
+  expect(searchHistory(p.db, "Always change the mobile API", 5, 0)).toEqual([]);
+  expect(conversationHistory(p.db, p.scope.conversationId)[4]).toMatchObject({
+    role: "system",
+    text: "Repair requested.",
+  });
   expect(messages).not.toContain("from 100 to 10");
   expect(messages).not.toContain("n / 10;");
   expect(readSummary(p.db, p.scope)?.covered).toHaveLength(5);
