@@ -145,6 +145,7 @@ test("context steps share one parent, replay one verified answer and keep provid
   expect(beginGeneration(db, input).kind).toBe("conflict");
   expect(beginContext(db, context)).toMatchObject({ kind: "replay", result: null });
   expect(beginContext(db, { ...context, prompt: "other" }).kind).toBe("conflict");
+  expect(beginContext(db, { ...context, localWindow: 8192 }).kind).toBe("conflict");
   const usage = {
     inputTokens: 12,
     outputTokens: 3,
@@ -178,6 +179,22 @@ test("context steps share one parent, replay one verified answer and keep provid
     appendGeneration(db, step.lease, { type: "finish", seq: 2, callId, reason: "stop", usage });
     recordContextStep(db, run.turn, position, {
       callId,
+      ...(position === 2
+        ? {
+            modelId: context.modelId,
+            budget: {
+              window: 8192,
+              margin: 820,
+              output: 1024,
+              inputLimit: 6348,
+              estimated: 10,
+              schema: 0,
+            },
+            decisions: [
+              { source: "listing src", status: "omitted" as const, reason: "input budget" },
+            ],
+          }
+        : {}),
       manifest: [{ source: "prompt", tokens: 10 }],
       actions: [],
     });
@@ -203,6 +220,13 @@ test("context steps share one parent, replay one verified answer and keep provid
     destination: context.destination,
   };
   expect(lastContext(reopened, scope.conversationId)?.steps).toHaveLength(2);
+  const steps = lastContext(reopened, scope.conversationId)?.steps;
+  expect(steps?.[0]?.budget).toBeUndefined();
+  expect(steps?.[1]).toMatchObject({
+    modelId: context.modelId,
+    budget: { estimated: 10, window: 8192 },
+    decisions: [{ source: "listing src", status: "omitted", reason: "input budget" }],
+  });
   expect(contextHistory(reopened, scope)).toMatchObject([
     { user: "test", assistant: "answer", approved: false },
   ]);

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { editsSchema, generationEventSchema } from "@repo/contracts/generations";
+import { modelIdSchema } from "@repo/contracts/models";
 import { fingerprint, retryWindowMs } from "@repo/contracts/operations";
 import { z } from "zod";
 import { activeCommandState } from "./command-state.ts";
@@ -30,6 +31,26 @@ export type ContextResult = z.infer<typeof resultSchema>;
 const stepSchema = z.strictObject({
   projectVersion,
   callId: z.string(),
+  modelId: modelIdSchema.optional(),
+  budget: z
+    .strictObject({
+      window: z.int().positive(),
+      output: z.int().positive(),
+      margin: z.int().nonnegative(),
+      inputLimit: z.int().nonnegative(),
+      estimated: z.int().nonnegative(),
+      schema: z.int().nonnegative(),
+    })
+    .optional(),
+  decisions: z
+    .array(
+      z.strictObject({
+        source: z.string(),
+        status: z.enum(["omitted", "shortened"]),
+        reason: z.string(),
+      }),
+    )
+    .optional(),
   candidates: z.array(z.string().min(1).max(1024)).max(32).optional(),
   manifest: z.array(z.strictObject({ source: z.string(), tokens: z.int().nonnegative() })),
   actions: z.array(z.strictObject({ action: z.json(), result: z.json() })),
@@ -42,7 +63,10 @@ export function parseResult(row: Saved) {
   if (fingerprint(parsed) !== row.result_digest) throw new Error("Context receipt changed.");
   return parsed;
 }
-export function beginContext(db: Database, input: TurnInput & { cwd: string }) {
+export function beginContext(
+  db: Database,
+  input: TurnInput & { cwd: string; localWindow?: number | null },
+) {
   const {
     key,
     state: { conversationId, mode },
@@ -51,7 +75,15 @@ export function beginContext(db: Database, input: TurnInput & { cwd: string }) {
     destination,
     modelId,
   } = input;
-  const digest = fingerprint({ prompt, connection, destination, modelId, mode, cwd: input.cwd });
+  const digest = fingerprint({
+    prompt,
+    connection,
+    destination,
+    modelId,
+    mode,
+    cwd: input.cwd,
+    ...(input.localWindow ? { localWindow: input.localWindow } : {}),
+  });
   return immediate(db, () => {
     requireScope(db, "project");
     markExpired(db);
