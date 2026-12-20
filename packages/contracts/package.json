@@ -8,6 +8,8 @@
     "./events": "./src/events.ts",
     "./account": "./src/account.ts",
     "./usage": "./src/usage.ts",
+    "./secrets": "./src/secrets.ts",
+    "./history": "./src/history.ts",
     "./devices": "./src/devices.ts",
     "./operations": "./src/operations.ts",
     "./models": "./src/models.ts",
