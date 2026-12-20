@@ -5,8 +5,9 @@ import {
   sourceIsCurrent,
   type ToolWorkspace,
 } from "@repo/tools";
+import { ProjectChanged, projectVersion } from "@repo/workspace";
 import { estimate, type Item } from "./budget.ts";
-import { createSymbolIndex, projectVersion } from "./index/invalidate.ts";
+import { createSymbolIndex } from "./index/invalidate.ts";
 import { type Candidate, matchingSymbols, rankFiles, type TaskScope } from "./index/map.ts";
 import { taskScope } from "./scope.ts";
 
@@ -37,23 +38,24 @@ export function createRetrieval(workspace: ToolWorkspace) {
     };
   }
 
-  async function verified(result: Retrieval, signal: AbortSignal) {
+  function verified(result: Retrieval, signal: AbortSignal) {
     signal.throwIfAborted();
-    if (result.version !== (await projectVersion(workspace)))
-      throw new Error("Checkout changed during search. Try again.");
+    if (result.version !== projectVersion(workspace))
+      throw new ProjectChanged("Checkout changed during search. Try again.");
     const checked = new Set<string>();
     for (const candidate of result.candidates) {
       signal.throwIfAborted();
       if (checked.has(candidate.path)) continue;
       if (!sourceIsCurrent(workspace, candidate))
-        throw new Error("Source changed during search. Try again.");
+        throw new ProjectChanged("Source changed during search. Try again.");
       checked.add(candidate.path);
     }
     return result;
   }
 
   async function map(cwd: string, prompt: string, signal: AbortSignal) {
-    const version = await projectVersion(workspace);
+    signal.throwIfAborted();
+    const version = projectVersion(workspace);
     const scope = await taskScope(workspace, cwd, prompt, signal);
     const { indexed, ...stats } = await gather(scope, version, signal);
     const ranked = rankFiles(indexed, scope);
@@ -92,7 +94,8 @@ export function createRetrieval(workspace: ToolWorkspace) {
   async function symbols(name: string, signal: AbortSignal) {
     if (!name || name.length > 128 || /\s/u.test(name) || filterSecrets(name) !== name)
       throw new Error("Use a single symbol name.");
-    const version = await projectVersion(workspace);
+    signal.throwIfAborted();
+    const version = projectVersion(workspace);
     const scope = { changed: [], mentioned: [], terms: [name] };
     const { indexed, ...stats } = await gather(scope, version, signal);
     const found = matchingSymbols(indexed, name);

@@ -1,5 +1,44 @@
 import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { terminalFixture } from "./pty.ts";
+
+test("a manifest shows candidates separately and refuses stale results after a branch switch", () => {
+  using t = terminalFixture();
+  const run = (...args: string[]) =>
+    t.launch(t.repo, ["exec", "--trust-root", t.repo, ...args], null);
+  writeFileSync(join(t.repo, "price.ts"), 'export const formatCents = () => "internal-literal";');
+  writeFileSync(join(t.repo, ".gitignore"), "invisible.ts");
+  writeFileSync(join(t.repo, "invisible.ts"), "export const formatCents = 0;");
+  const submit = run(
+    "--provider",
+    "local",
+    "--model",
+    "local/tiny",
+    "--base-url",
+    "http://127.0.0.1:1/v1",
+    "--context",
+    "Find formatCents",
+  );
+  expect(submit.code).toBe(1);
+  expect(submit.text).toContain("outcome unknown");
+  const manifest = () => run("--request-id", "same-manifest", "/context");
+  const first = manifest();
+  expect(first.code).toBe(0);
+  expect(first.text).toContain("Repository map · 1 candidate · 0 verified against source");
+  expect(first.text).toContain("candidate · price.ts");
+  expect(first.text).toMatch(/repository map · \d+/);
+  expect(first.text).not.toMatch(/internal-literal|invisible/);
+  const branch = Bun.spawnSync(["git", "switch", "-c", "alternate"], {
+    cwd: t.repo,
+    env: { PATH: process.env.PATH, HOME: t.home, GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  expect(branch.success).toBe(true);
+  const stale = manifest();
+  expect(stale.code).toBe(1);
+  expect(stale.text).toContain("Checkout or dependencies changed");
+  expect(stale.text).not.toContain("price.ts");
+}, 15000);
 
 test("context needs explicit inference, reports the pinned model, and denies unreviewed approval", () => {
   using t = terminalFixture();

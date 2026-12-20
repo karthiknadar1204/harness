@@ -2,6 +2,7 @@ import { commandEvents, failedCommand } from "@repo/agent";
 import type { ProjectRetrieval, Retrieval } from "@repo/context";
 import type { OperationKey } from "@repo/contracts/operations";
 import { type Inspection, inspectWorkspace, type ToolWorkspace } from "@repo/tools";
+import { projectVersion } from "@repo/workspace";
 
 const selector =
   /^(?:\/context\s+--map|\/search\s+--(?:code|symbol|definition|references|diagnostics))(?=\s|$)/;
@@ -57,6 +58,7 @@ export async function navigation(
     return failedCommand(key, "Check code search arguments with /help.");
   const option = prefix.slice(prefix.indexOf("--"));
   try {
+    const version = projectVersion(workspace);
     let text: string;
     if (option === "--map") text = locations(await retrieval.map(cwd, value, signal));
     else if (option === "--symbol") {
@@ -75,6 +77,8 @@ export async function navigation(
       text = [result.text, result.next].filter(Boolean).join("\n");
     }
     signal.throwIfAborted();
+    if (version !== projectVersion(workspace))
+      return failedCommand(key, "Checkout changed during search. Try again.");
     return commandEvents(
       key,
       option === "--map" ? "context" : "search",

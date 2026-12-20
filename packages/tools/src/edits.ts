@@ -2,7 +2,7 @@ import type { Edit } from "@repo/contracts/generations";
 import { fingerprint } from "@repo/contracts/operations";
 import { decide } from "@repo/policy";
 import { closeEdit, type EditAction, readEdit, readProposal, recordDecision } from "@repo/session";
-import { lockWorkspace } from "@repo/workspace";
+import { lockWorkspace, projectVersion } from "@repo/workspace";
 import { applyEdits, type EditContext, reviewTargets } from "./apply.ts";
 import { fileDiff } from "./diff.ts";
 import { EditError, preparePatch } from "./patch.ts";
@@ -14,6 +14,14 @@ export type EditRequest =
   | { kind: "undo"; id: string | null; path: string | null }
   | { kind: "keep" }
   | { kind: "resume"; id: string | null };
+
+function currentProposal(context: EditContext, key: string) {
+  const proposal = readProposal(context.db, context.state.conversationId, key);
+  if (!proposal) throw new EditError("No edits for that Code request in this conversation.");
+  if (proposal.projectVersion && proposal.projectVersion !== projectVersion(context.workspace))
+    throw new EditError("Conflict. Checkout or dependencies changed. Request fresh edits.");
+  return proposal;
+}
 
 function prepare(
   context: EditContext,
@@ -42,8 +50,7 @@ function prepare(
       id: crypto.randomUUID(),
       files: preparePatch(workspace, request.edits, null),
     };
-  const proposal = readProposal(db, conversationId, request.key);
-  if (!proposal) throw new EditError("No edits for that Code request in this conversation.");
+  const proposal = currentProposal(context, request.key);
   const prior = readEdit(db, conversationId, proposal.id, "turn");
   if (prior) throw new EditError(`Already reviewed. Inspect /diff ${proposal.id}`);
   return {
@@ -98,6 +105,7 @@ function reviewAction(context: EditContext, request: EditRequest) {
     ),
   ];
   function perform() {
+    if (request.kind === "proposal") currentProposal(context, request.key);
     applyEdits(context, action, targets, resuming);
     const count = action.files.length;
     return `${action.undoOf ? "Undone" : "Applied"} · Turn ${turn} · ${count} ${count === 1 ? "file" : "files"}. Review with /diff ${turn}.`;

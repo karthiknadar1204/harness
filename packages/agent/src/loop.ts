@@ -1,10 +1,5 @@
 import { relative } from "node:path";
-import {
-  buildContext,
-  type ContextInput,
-  type ProjectRetrieval,
-  projectVersion,
-} from "@repo/context";
+import { buildContext, type ContextInput, type ProjectRetrieval } from "@repo/context";
 import {
   type GenerationEvent,
   generationRequestSchema,
@@ -24,6 +19,7 @@ import {
   recordContextStep,
 } from "@repo/session";
 import { type Evidence, inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
+import { ProjectChanged, projectVersion } from "@repo/workspace";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
@@ -89,7 +85,7 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
     const saved = claim.result;
     if (!saved) yield { type: "error", callId: key, seq: 1, code: "uncertain" };
     else if (
-      (!saved.projectVersion || saved.projectVersion === (await projectVersion(workspace))) &&
+      (!saved.projectVersion || saved.projectVersion === projectVersion(workspace)) &&
       saved.files.every((file) => verifyEvidence(workspace, file))
     )
       yield* saved.events;
@@ -108,6 +104,7 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
       (error: unknown) => {
         if (signal.aborted) return stop(key, "cancelled", "cancelled");
         if (error instanceof RangeError) return stop(key, "limit", "context limit");
+        if (error instanceof ProjectChanged) return stop(key, "stale", "checkout changed");
         if (error instanceof ConversationChanged) return stop(key, "stale", "conversation changed");
         return stop(key, "uncertain", "interrupted");
       },
@@ -207,8 +204,6 @@ async function inspectTurn(
     for (const file of evidence) delivered.add(file);
     for (const file of reads) deliveredReads.add(file);
     const files = [...delivered];
-    if (retrieval.version !== (await projectVersion(workspace)))
-      return stop(key, "stale", "checkout changed");
     if (!files.every((file) => verifyEvidence(workspace, file)))
       return stop(key, "stale", "evidence changed");
     const cost = reserveCost(
@@ -262,7 +257,7 @@ async function inspectTurn(
       }
       signal.throwIfAborted();
       if (calls.length !== position) return stop(key, "uncertain", "incomplete response");
-      if (retrieval.version !== (await projectVersion(workspace)))
+      if (retrieval.version !== projectVersion(workspace))
         return stop(key, "stale", "checkout changed");
       let decision: ReturnType<typeof parseResponse>;
       try {
@@ -332,7 +327,13 @@ async function inspectTurn(
           "The requested ranges have already been supplied. Inspection is complete. Return only a final answer with references based on those ranges.";
       }
     } finally {
-      recordContextStep(db, turn, position, { callId, manifest, actions: batch, candidates });
+      recordContextStep(db, turn, position, {
+        callId,
+        manifest,
+        actions: batch,
+        candidates,
+        projectVersion: retrieval.version,
+      });
     }
   }
   return stop(key, "limit", "step limit");

@@ -98,6 +98,11 @@ export async function openController({
 
   const inference = choice ? { kind: choice.kind, modelId: choice.modelId, withContext } : null;
   function execute(input: string, key: OperationKey, expected: CommandState | null) {
+    if (input.trim() === "/context") {
+      sessions.trust();
+      const state = expected ?? readCommandState(db);
+      return { state, events: contextCommand(db, tools, state, input, key) };
+    }
     if (historyQuery(input) || historyAction(input)) {
       const state = expected ?? readCommandState(db);
       return { state, events: sessions.read(state, input, key) };
@@ -144,7 +149,7 @@ export async function openController({
               return { state, events: diffCommand(db, tools, state, input, key) };
             if (/^\/(logs|report)(?:\s|$)/.test(input.trim()))
               return { state, events: artifactCommand(db, state.conversationId, input, key) };
-            if (input.trim() === "/context" || /^\/approve-plan(?:\s|$)/.test(input.trim()))
+            if (/^\/approve-plan(?:\s|$)/.test(input.trim()))
               return { state, events: contextCommand(db, tools, state, input, key) };
             if (choice?.modelId && /^\/model(?:\s|$)/.test(input.trim()))
               return {

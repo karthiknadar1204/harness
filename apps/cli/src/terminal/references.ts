@@ -4,6 +4,7 @@ import type { CommandState } from "@repo/contracts/events";
 import type { OperationKey } from "@repo/contracts/operations";
 import { approvePlan, lastContext } from "@repo/session";
 import { type ToolWorkspace, verifyEvidence } from "@repo/tools";
+import { projectVersion } from "@repo/workspace";
 
 export function contextCommand(
   db: Database,
@@ -15,6 +16,9 @@ export function contextCommand(
   const run = lastContext(db, state.conversationId);
   if (!run)
     return failedCommand(key, "No context in this conversation. Start with --context and a model.");
+  const version = run.result?.projectVersion ?? run.steps[0]?.projectVersion;
+  if (version && version !== projectVersion(workspace))
+    return failedCommand(key, "Checkout or dependencies changed. Ask again to refresh context.");
   const current = run.result?.files.every((file) => verifyEvidence(workspace, file));
   const [verb, arg, extra] = input.trim().split(/\s+/, 3);
   const plan = run.mode === "plan" && run.result?.reason === "complete";
@@ -31,27 +35,31 @@ export function contextCommand(
       key,
       "Review the latest verified plan in Plan mode and use /approve-plan <request-id>.",
     );
+  const approved =
+    "Plan approved. Use /mode code to switch. Each write or command still requires review.";
+  if (approve)
+    return commandEvents(
+      key,
+      "approve-plan",
+      { type: "message", text: approved },
+      { outcome: "success", exitCode: 0 },
+    );
   const lines = [`${run.key} · ${run.mode} · ${run.result?.reason ?? "unfinished"}`];
   const candidates = new Set(run.steps.flatMap((step) => step.candidates ?? []));
-  if (candidates.size) {
+  if (candidates.size && current) {
     const verified = new Set(
       run.result?.files.map((file) => file.path).filter((path) => candidates.has(path)),
     );
     lines.push(
-      `Repository map · ${candidates.size} candidates · ${verified.size} used in verified result`,
+      `Repository map · ${candidates.size} candidate${candidates.size === 1 ? "" : "s"} · ${verified.size} verified against source`,
     );
     for (const path of candidates)
       lines.push(`  ${verified.has(path) ? "verified" : "candidate"} · ${path}`);
   }
   if (run.result && !current)
     lines.push("Source files changed. Ask again before relying on these ranges.");
-  if (plan && current)
-    lines.push(
-      run.approved || approve
-        ? "Plan approved. Use /mode code to switch. Each write or command still requires review."
-        : `To retain this plan, use /approve-plan ${run.key}`,
-    );
-  if (plan && current && !approve) {
+  if (plan && current) {
+    lines.push(run.approved ? approved : `To retain this plan, use /approve-plan ${run.key}`);
     const saved = run.result?.events.find((e) => e.type === "text");
     if (saved)
       lines.push(
@@ -74,7 +82,7 @@ export function contextCommand(
   const text = lines.join("\n");
   return commandEvents(
     key,
-    approve ? "approve-plan" : "context",
+    "context",
     {
       type: "message",
       text:

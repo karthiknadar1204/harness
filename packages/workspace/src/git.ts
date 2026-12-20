@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { devNull } from "node:os";
 import { dirname, join } from "node:path";
-import { openParent } from "./paths.ts";
+import { openParent, workspaceIdentity } from "./paths.ts";
 import type { GitStatus, Workspace } from "./types.ts";
 
 export function gitCommand(root: string, args: string[]) {
@@ -63,6 +63,59 @@ function revision(path: string) {
   const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   if (!file) return "missing";
   return [file.dev, file.ino, file.mode, file.size, file.ctimeNs, file.mtimeNs].join(":");
+}
+
+const dependencies = [
+  "package.json",
+  "tsconfig.json",
+  "jsconfig.json",
+  "bun.lock",
+  "bun.lockb",
+  "package-lock.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+];
+
+export class ProjectChanged extends Error {}
+
+function currentHead(root: string, git: string, directory: boolean) {
+  if (directory && !lstatSync(join(git, "HEAD"), { throwIfNoEntry: false })) return null;
+  try {
+    const output = gitOutput(
+      root,
+      "rev-parse",
+      "--show-toplevel",
+      "--revs-only",
+      "HEAD",
+      "--symbolic-full-name",
+      "HEAD",
+    ).toString();
+    if (output.startsWith(`${root}\n`)) {
+      if (output !== `${root}\n`) return output;
+      return gitOutput(root, "symbolic-ref", "HEAD").toString();
+    }
+  } catch {
+    throw new ProjectChanged("Cannot verify Git revision.");
+  }
+  throw new ProjectChanged("Git checkout changed.");
+}
+
+export function projectVersion({ root, identity }: { root: string; identity: string | null }) {
+  if (workspaceIdentity(root) !== identity) throw new ProjectChanged("Workspace changed.");
+  const git = join(root, ".git");
+  const marker = lstatSync(git, { bigint: true, throwIfNoEntry: false });
+  if (marker && !marker.isFile() && !marker.isDirectory())
+    throw new ProjectChanged("Git checkout changed.");
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        identity,
+        marker: marker ? [marker.dev, marker.ino, marker.birthtimeNs].join(":") : null,
+        revision: marker ? currentHead(root, git, marker.isDirectory()) : null,
+        dependencies: dependencies.map((path) => revision(join(root, path))),
+      }),
+    )
+    .digest("hex");
 }
 
 export function checkoutVersion(root: string) {

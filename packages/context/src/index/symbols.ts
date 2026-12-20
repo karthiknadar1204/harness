@@ -119,6 +119,7 @@ function collect(source: ts.SourceFile) {
   const aliases = imports(source);
   const sites: SymbolSite[] = [];
   const remaining = { definition: 256, call: 256, reference: 512 };
+  let partial = false;
 
   function visit(node: ts.Node) {
     if (ts.isJsxClosingElement(node)) return;
@@ -132,7 +133,12 @@ function collect(source: ts.SourceFile) {
       const scope = shadowScope(node.parent);
       if (scope) alias.shadows.add(scope);
     }
-    if (!kind || !remaining[kind] || !allowed(node.text)) return;
+    if (!kind) return;
+    if (!remaining[kind]) {
+      partial = true;
+      return;
+    }
+    if (!allowed(node.text)) return;
     const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
     const site: SymbolSite = { name: node.text, kind, line: line + 1, column: character + 1 };
     if (alias && kind === "call" && !ts.isPropertyAccessExpression(node.parent))
@@ -149,16 +155,16 @@ function collect(source: ts.SourceFile) {
       if (!scope) site.importedName = alias.imported;
     }
   }
-  return sites;
+  return { sites, partial };
 }
 
-export function extractSymbols(path: string, text: string): SymbolSite[] {
-  if (!supportsSymbols(path) || !text || text.includes("\0")) return [];
+export function extractSymbols(path: string, text: string) {
+  if (!supportsSymbols(path) || !text || text.includes("\0")) return { sites: [], partial: false };
   const cleaned = filterSecrets(text).replace(/^\[REDACTED\]$/gm, "");
   try {
     return collect(ts.createSourceFile(path, cleaned, ts.ScriptTarget.Latest, true));
   } catch (error) {
-    if (error instanceof RangeError) return [];
+    if (error instanceof RangeError) return { sites: [], partial: true };
     throw error;
   }
 }

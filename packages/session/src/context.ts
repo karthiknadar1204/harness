@@ -15,18 +15,20 @@ const evidence = z.strictObject({
   start: z.int().positive(),
   end: z.int().positive(),
 });
+const projectVersion = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional();
 const resultSchema = z.strictObject({
   reason: z.string(),
-  projectVersion: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
+  projectVersion,
   events: z.array(generationEventSchema),
   files: z.array(evidence),
   edits: editsSchema.optional(),
 });
 export type ContextResult = z.infer<typeof resultSchema>;
 const stepSchema = z.strictObject({
+  projectVersion,
   callId: z.string(),
   candidates: z.array(z.string().min(1).max(1024)).max(32).optional(),
   manifest: z.array(z.strictObject({ source: z.string(), tokens: z.int().nonnegative() })),
@@ -197,7 +199,12 @@ export function readProposal(db: Database, conversationId: string, requestKey: s
   if (end?.type !== "finish" || end.callId !== requestKey) return null;
   const paths = new Set(result.edits.map((entry) => entry.path));
   const files = result.files.filter((file) => paths.has(file.path));
-  return { id: row.operation_id, edits: result.edits, files };
+  return {
+    id: row.operation_id,
+    edits: result.edits,
+    files,
+    projectVersion: result.projectVersion,
+  };
 }
 
 export function lastContext(db: Database, conversationId: string) {

@@ -7,7 +7,7 @@ import {
   sourceIsCurrent,
   type ToolWorkspace,
 } from "@repo/tools";
-import { workspaceIdentity } from "@repo/workspace";
+import { ProjectChanged, projectVersion, workspaceIdentity } from "@repo/workspace";
 import { assemble, contextBudget, type Item } from "./budget.ts";
 import { instructions, projectGuidance } from "./instructions.ts";
 import { formatMap, type Retrieval } from "./retrieve.ts";
@@ -215,9 +215,11 @@ export async function buildContext(input: ContextInput) {
   signal.throwIfAborted();
   if (workspace.identity !== workspaceIdentity(workspace.root))
     throw new Error("Workspace changed.");
+  if (input.retrieval && input.retrieval.version !== projectVersion(workspace))
+    throw new ProjectChanged("Checkout changed.");
   for (const candidate of input.retrieval?.candidates ?? []) {
     if (candidates.includes(candidate.path) && !sourceIsCurrent(workspace, candidate))
-      throw new Error("Repository map changed.");
+      throw new ProjectChanged("Repository map changed.");
   }
   const evidence = delivered.flatMap(({ result }) => result.files);
   const reads = delivered.flatMap(({ action, result }) =>
