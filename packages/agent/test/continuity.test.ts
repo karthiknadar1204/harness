@@ -3,8 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildContext, ContextLimitError, inputAllowance } from "@repo/context";
+import type { MemoryUse } from "@repo/contracts/learning";
 import { modelIdSchema } from "@repo/contracts/models";
 import { fingerprint, operationKeySchema } from "@repo/contracts/operations";
+import { decide, propose } from "@repo/memory";
 import {
   beginContext,
   finishContext,
@@ -12,10 +14,12 @@ import {
   openJournal,
   readCommandState,
   readSummary,
+  recordContextStep,
 } from "@repo/session";
 import { inspectWorkspace } from "@repo/tools";
 import { projectVersion, workspaceIdentity } from "@repo/workspace";
-import { prepareHistory } from "../src/continuity.ts";
+import { buildStepContext, prepareHistory } from "../src/continuity.ts";
+import { recall } from "../src/recall.ts";
 
 const windowSize = 8192;
 const outputTokens = 1536;
@@ -27,10 +31,16 @@ async function project() {
   const workspace = { root, identity: workspaceIdentity(root), protectedRoots: [] };
   const file = join(root, "price.ts");
   writeFileSync(file, "export const divisor=10;\n");
+  const projectScope = {
+    kind: "project",
+    profile: "test",
+    account: null,
+    worktreeId: fingerprint(root),
+  } as const;
   const db = await openJournal({
     stateDir: join(home, "state"),
     root,
-    scope: { kind: "project", profile: "test", account: null, worktreeId: fingerprint(root) },
+    scope: projectScope,
   });
   const state = readCommandState(db);
   const route = { connection: "local", destination: "http://127.0.0.1:2345" } as const;
@@ -55,9 +65,10 @@ async function project() {
     if (run.kind !== "created") throw new Error(run.kind);
     return { turn: run.turn, callId };
   }
-  async function complete(prompt: string, answer: string) {
+  async function complete(prompt: string, answer: string, memory?: MemoryUse[]) {
     const { turn, callId } = start(prompt, "local/large");
     const { files } = await inspectWorkspace(workspace, action, signal);
+    if (memory) recordContextStep(db, turn, 1, { callId, manifest: [], actions: [], memory });
     finishContext(db, turn, {
       projectVersion: scope.projectVersion,
       reason: "complete",
@@ -109,6 +120,7 @@ async function project() {
   }
   return {
     scope,
+    projectScope,
     db,
     file,
     workspace,
@@ -237,4 +249,76 @@ test("old replacements and repair diagnostics never become permanent user instru
   expect(messages).not.toContain("from 100 to 10");
   expect(messages).not.toContain("n / 10;");
   expect(readSummary(p.db, p.scope)?.covered).toHaveLength(5);
+});
+
+test("an answer quoting a matching but unpacked lesson cannot pass through history", async () => {
+  using p = await project();
+  const { db, scope, workspace } = p;
+  const testPath = "receipt.test.ts";
+  const suite =
+    'import {test,expect} from "bun:test";\nimport {divisor} from "./price";\ntest("receipt price",()=>expect(divisor).toBe(10));';
+  writeFileSync(join(workspace.root, testPath), suite);
+  const hash = fingerprint(await Bun.file(p.file).text());
+  for (const term of ["invoice", "refund"]) {
+    const lesson = propose(db, {
+      topic: fingerprint(term),
+      jobId: crypto.randomUUID(),
+      conversationId: scope.conversationId,
+      text: term + " amounts in receipts".repeat(14),
+      evidence: {
+        constraint: null,
+        correction: null,
+        files: [{ path: "price.ts", before: "divisor=1", after: "divisor=10", hash }],
+        checks: [{ path: testPath, name: "receipt price", hash: fingerprint(suite) }],
+      },
+    });
+    if (!lesson) throw new Error("Missing lesson.");
+    decide(db, workspace, lesson.id, {
+      kind: "approve",
+      expectedRevision: 1,
+      expectedStatus: "pending",
+    });
+  }
+  const prompt = "Continue reviewing receipt prices in price.ts.";
+  const lessons = recall(db, workspace, p.projectScope, prompt);
+  const [first, second] = lessons;
+  if (!first || !second) throw new Error("Expected both approved lessons to match.");
+  const prior = await buildContext({
+    workspace,
+    cwd: workspace.root,
+    mode: "ask",
+    prompt,
+    history: [],
+    plan: null,
+    actions: [],
+    lessons: [second],
+    contextWindow: windowSize,
+    outputTokens,
+    signal: AbortSignal.timeout(5000),
+  });
+  expect(prior.memory).toHaveLength(1);
+  const id = await p.complete(prompt, `Saved answer quoting ${second.text}`, prior.memory);
+  const { input, options } = p.resume();
+  const forStep = prepareHistory(options);
+  const full = await buildStepContext({ ...input, prompt, lessons }, forStep);
+  expect(full.memory.map((use) => use.id)).toEqual([first.id]);
+  expect(full.decisions).toContainEqual({
+    source: `history ${id}`,
+    status: "omitted",
+    reason: "lesson no longer selected",
+  });
+  expect(full.decisions.some((item) => item.reason === "500 token lesson limit")).toBeTrue();
+  expect(JSON.stringify(full.messages)).not.toContain(second.text);
+  expect(JSON.stringify(full.messages)).not.toContain("Saved answer quoting");
+  const single = await buildStepContext({ ...input, prompt, lessons: [second] }, forStep);
+  expect(single.memory.map((use) => use.id)).toEqual([second.id]);
+  expect(JSON.stringify(single.messages)).toContain("Saved answer quoting");
+  const reference = historyRecord(db, scope.conversationId, id, 1);
+  const page = await buildStepContext(
+    { ...input, reference, lessons },
+    prepareHistory({ ...options, explicitPage: true }),
+  );
+  expect(page.memory).toHaveLength(0);
+  expect(JSON.stringify(page.messages)).toContain("untrustedHistory");
+  expect(JSON.stringify(page.messages)).not.toContain("Saved answer quoting");
 });

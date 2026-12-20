@@ -1,6 +1,5 @@
 import { relative } from "node:path";
 import {
-  buildContext,
   type ContextInput,
   ContextLimitError,
   inputAllowance,
@@ -27,7 +26,7 @@ import {
 } from "@repo/session";
 import { inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { ProjectChanged, projectVersion } from "@repo/workspace";
-import { prepareHistory } from "./continuity.ts";
+import { buildStepContext, prepareHistory } from "./continuity.ts";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
@@ -210,7 +209,6 @@ async function inspectTurn(
     signal.throwIfAborted();
     const lessons = recallForStep();
     if (target && !lessons.length) return stop(key, "stale", "Regression lesson changed.");
-    const { omissions, ...prior } = historyForStep(lessons);
     const final = answerOnly || budget.steps + 1 === limits.steps;
     const format =
       provider.kind === "managed"
@@ -230,22 +228,24 @@ async function inspectTurn(
       budget: report,
       memory,
       decisions,
-    } = await buildContext({
-      workspace,
-      retrieval,
-      cwd,
-      mode,
-      ...question,
-      ...prior,
-      lessons,
-      ...(format ? { format } : {}),
-      ...(correction ? { correction } : {}),
-      actions,
-      contextWindow,
-      schemaTokens: overhead,
-      outputTokens,
-      signal,
-    });
+    } = await buildStepContext(
+      {
+        workspace,
+        retrieval,
+        cwd,
+        mode,
+        ...question,
+        lessons,
+        ...(format ? { format } : {}),
+        ...(correction ? { correction } : {}),
+        actions,
+        contextWindow,
+        schemaTokens: overhead,
+        outputTokens,
+        signal,
+      },
+      historyForStep,
+    );
     correction = undefined;
     if (target && !memory.length) throw new ContextLimitError("Regression lesson");
     const blocked = inspectionLimit(final, actions, files);
@@ -388,7 +388,7 @@ async function inspectTurn(
         modelId,
         budget: report,
         ...(received && memory.length ? { memory } : {}),
-        decisions: [...omissions, ...decisions],
+        decisions,
         manifest,
         actions: batch,
         candidates,

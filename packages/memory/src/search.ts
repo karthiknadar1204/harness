@@ -5,6 +5,17 @@ import type { ToolWorkspace } from "@repo/tools";
 import { applicable, requireWorkspace } from "./invalidate.ts";
 import { approved, type Lesson, revisions } from "./store.ts";
 
+export function suppressedTopics(db: Database): ReadonlySet<string> {
+  requireScope(db, "project");
+  const rows = db
+    .query<{ topic: string }, []>(`
+    SELECT t.topic FROM memory_topics t JOIN memory_revisions r ON r.id=t.id
+    WHERE r.status='suppressed'
+  `)
+    .all();
+  return new Set(rows.map((row) => row.topic));
+}
+
 export function selectedLesson(
   db: Database,
   workspace: ToolWorkspace,
@@ -27,6 +38,10 @@ const generic = new Set(
   ),
 );
 
+const reviewWords = new Set(
+  "added after changed passed removed replaced these together verified".split(" "),
+);
+
 function words(input: string) {
   const words =
     input
@@ -43,8 +58,11 @@ function rank(lesson: Lesson, query: string, terms: Set<string>) {
   const { files, checks } = lesson.evidence;
   const paths = [...files, ...checks].map((file) => file.path);
   const path = paths.find((path) => query.includes(path.toLowerCase()));
-  const topics = words([...paths, ...checks.map((test) => test.name), lesson.text].join(" "));
-  const matches = [...terms].filter((term) => topics.has(term));
+  const evidence = words([...paths, ...checks.map((test) => test.name)].join(" "));
+  const prose = words(lesson.text);
+  const matches = [...terms].filter(
+    (term) => evidence.has(term) || (!reviewWords.has(term) && prose.has(term)),
+  );
   if (!path && !matches.length) return null;
   return {
     ...lesson,
@@ -58,6 +76,7 @@ export function search(
   workspace: ToolWorkspace,
   query: string,
   projectId: string | null,
+  excludedTopics?: ReadonlySet<string>,
 ) {
   const transaction = projectId === null ? immediate : readTransaction;
   return transaction(db, () => {
@@ -69,6 +88,7 @@ export function search(
     const lower = prompt.toLowerCase();
     const result = [];
     for (const lesson of approved(db, projectId)) {
+      if (excludedTopics?.has(lesson.topic)) continue;
       if (!applicable(db, workspace, lesson, projectId)) continue;
       const match = rank(lesson, lower, terms);
       if (match) result.push(match);

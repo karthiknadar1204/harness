@@ -317,3 +317,20 @@ test("recall requires relevant evidence and prioritizes named files over inciden
   expect(hits[0]).toMatchObject({ id: specific.id, reason: "Matched file money.ts" });
   expect(search(db, workspace, "check the test file", null)).toEqual([]);
 });
+
+test("review phrasing alone does not make unrelated lessons relevant", async () => {
+  using p = await project();
+  const { db, workspace } = p;
+  const draft = required(
+    propose(db, {
+      ...p.candidate(),
+      text: `For ${path}, check “${name}” in ${check}. The verified change replaced “${before}” with “${after}”.`,
+    }),
+  );
+  decide(db, workspace, draft.id, { kind: "approve", ...reviewed(draft) });
+  expect(search(db, workspace, "What was replaced in login.ts?", null)).toEqual([]);
+  expect(search(db, workspace, "Which account was verified?", null)).toEqual([]);
+  expect(search(db, workspace, "What was replaced in receipt rendering?", null)).toMatchObject([
+    { id: draft.id, reason: "Matched terms: receipt" },
+  ]);
+});
