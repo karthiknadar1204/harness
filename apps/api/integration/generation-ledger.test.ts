@@ -172,6 +172,12 @@ test("unknown usage stays reserved until confirmed and distinct charges remain b
   };
   const charges = await Promise.all([settleCharge(db, receipt), settleCharge(db, receipt)]);
   expect(charges.sort()).toEqual(["duplicate", "settled"]);
+  expect(await settleCharge(db, { ...receipt, usage: { ...usage, inputTokens: 50 } })).toBe(
+    "conflict",
+  );
+  expect(await settleCharge(db, { ...receipt, usage: { ...usage, costUsd: "0.0000091250" } })).toBe(
+    "duplicate",
+  );
   expect(await settleCharge(db, { ...receipt, usage: { ...usage, costUsd: "1.00" } })).toBe(
     "conflict",
   );
@@ -224,6 +230,9 @@ test("a lost receipt settles once without replaying or completing the interrupte
   });
   const results = await Promise.all([recoverReceipt(db, receipt), recoverReceipt(db, receipt)]);
   expect(results.sort()).toEqual(["duplicate", "settled"]);
+  expect(
+    await recoverReceipt(db, { ...receipt, usage: { ...usage, costUsd: "0.0000091250" } }),
+  ).toBe("duplicate");
   expect(await reserveGeneration(db, input)).toMatchObject({
     kind: "replay",
     status: { status: "uncertain", generationId: receipt.generationId, usage },

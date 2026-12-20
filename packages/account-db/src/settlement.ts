@@ -137,6 +137,30 @@ function billableUsage(row: BillingRecord, usage: Usage, total: string): Usage {
   });
 }
 
+async function replayCharge(
+  tx: Transaction,
+  row: BillingRecord,
+  { source, chargeId, provider, usage }: Charge,
+): Promise<"duplicate" | "conflict"> {
+  const { costUsd, ...tokens } = usage;
+  if (costUsd === null) return "conflict";
+  const [match] = await tx
+    .select({ id: charges.operationId })
+    .from(charges)
+    .where(
+      and(
+        eq(charges.operationId, row.operationId),
+        eq(charges.attempt, row.attempt),
+        eq(charges.source, source),
+        eq(charges.chargeId, chargeId),
+        eq(charges.provider, provider),
+        eq(charges.amountUsd, costUsd),
+        sql`(${charges.usage} - 'costUsd') = ${JSON.stringify(tokens)}::jsonb`,
+      ),
+    );
+  return match ? "duplicate" : "conflict";
+}
+
 async function applyCharge(
   tx: Transaction,
   row: BillingRecord,
@@ -149,22 +173,7 @@ async function applyCharge(
     .insert(charges)
     .values({ operationId, attempt, source, chargeId, provider, usage, amountUsd, reconciled })
     .onConflictDoNothing();
-  if (!saved.rowCount) {
-    const [match] = await tx
-      .select({ id: charges.operationId })
-      .from(charges)
-      .where(
-        and(
-          eq(charges.operationId, operationId),
-          eq(charges.attempt, attempt),
-          eq(charges.source, source),
-          eq(charges.chargeId, chargeId),
-          eq(charges.provider, provider),
-          eq(charges.amountUsd, amountUsd),
-        ),
-      );
-    return match ? "duplicate" : "conflict";
-  }
+  if (!saved.rowCount) return replayCharge(tx, row, { source, chargeId, provider, usage });
   const [updated] = await tx
     .update(generations)
     .set({
@@ -189,26 +198,6 @@ export async function settleCharge(db: AccountDatabase, input: z.infer<typeof ch
     if (!row) return "not-found";
     return applyCharge(tx, row, { ...receipt, reconciled: true });
   });
-}
-
-async function replayReceipt(
-  tx: Transaction,
-  receipt: z.infer<typeof recoverySchema>,
-): Promise<"duplicate" | "conflict"> {
-  const [match] = await tx
-    .select({ id: charges.operationId })
-    .from(charges)
-    .where(
-      and(
-        eq(charges.operationId, receipt.id),
-        eq(charges.attempt, receipt.attempt),
-        eq(charges.source, "gateway"),
-        eq(charges.chargeId, receipt.generationId),
-        eq(charges.provider, receipt.provider),
-        eq(charges.usage, receipt.usage),
-      ),
-    );
-  return match ? "duplicate" : "conflict";
 }
 
 export async function recoverReceipt(
@@ -237,16 +226,11 @@ export async function recoverReceipt(
         row.status === "claimed"
       )
         return "conflict";
+      const charge = { source: "gateway", chargeId: generationId, provider, usage };
       if (row.generationId === generationId && row.chargedUsd !== null)
-        return replayReceipt(tx, receipt);
+        return replayCharge(tx, row, charge);
       if (row.generationId !== null || row.chargedUsd !== null) return "conflict";
-      const result = await applyCharge(tx, row, {
-        source: "gateway",
-        chargeId: generationId,
-        provider,
-        usage,
-        reconciled: true,
-      });
+      const result = await applyCharge(tx, row, { ...charge, reconciled: true });
       if (result !== "settled") return "conflict";
       await tx.update(generations).set({ generationId }).where(eq(generations.operationId, id));
       return "settled";
