@@ -26,9 +26,14 @@ export function useIdentity() {
       }
     }
     void refresh();
+    function onRestore(event: PageTransitionEvent) {
+      if (event.persisted) void refresh();
+    }
+    window.addEventListener("pageshow", onRestore);
     window.addEventListener("focus", refresh);
     return () => {
       request.abort();
+      window.removeEventListener("pageshow", onRestore);
       window.removeEventListener("focus", refresh);
     };
   }, []);

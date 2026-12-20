@@ -4,7 +4,11 @@ import Link from "next/link";
 import { type ReactNode, useState, useTransition } from "react";
 import { authClient } from "../../lib/auth-client";
 import { useIdentity } from "../../lib/use-identity";
-import { AccountFrame } from "../account/_components/account-frame";
+import { AccountId } from "../account/_components/account-data";
+import {
+  AccountFrame,
+  type AccountSection,
+} from "../account/_components/account-frame";
 import { DeviceForm } from "../device/device-form";
 import styles from "./account.module.css";
 
@@ -13,12 +17,19 @@ type Destination =
   | { kind: "device"; initialCode: string; failed: boolean }
   | {
       kind: "account";
-      section: "usage" | "devices";
+      section: AccountSection;
+      historyId?: string;
       children: ReactNode;
       failed: boolean;
     };
 
 function signInTarget(destination: Destination) {
+  if (
+    destination.kind === "account" &&
+    destination.section === "history" &&
+    destination.historyId
+  )
+    return `/account/history/${encodeURIComponent(destination.historyId)}`;
   if (destination.kind === "account") return `/account/${destination.section}`;
   if (destination.kind === "login") return "/login";
   if (!destination.initialCode) return "/device";
@@ -90,7 +101,7 @@ export function AccountPanel(destination: Destination) {
         signOut={signOut}
       >
         {error && <p role="alert">{error}</p>}
-        {destination.children}
+        <AccountId value={account.id}>{destination.children}</AccountId>
       </AccountFrame>
     );
   }
@@ -103,7 +114,7 @@ export function AccountPanel(destination: Destination) {
           <p>
             {isDevice
               ? "Sign in to review the code from your terminal. You’ll confirm the device separately."
-              : "Sign in with GitHub to view your usage and manage connected devices."}
+              : "Sign in with GitHub to view usage, read shared conversations and manage connected devices."}
           </p>
           <button onClick={signIn} disabled={busy}>
             {busy ? "Connecting…" : "Continue with GitHub"}

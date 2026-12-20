@@ -13,7 +13,9 @@ if (
 const nextConfig = {
   experimental: { proxyTimeout: 120_000 },
   logging: {
-    incomingRequests: { ignore: [/^\/(?:api\/auth|device|login)\b/] },
+    incomingRequests: {
+      ignore: [/^\/(?:api\/auth|device|login|(?:account|v1)\/history)\b/],
+    },
   },
   async rewrites() {
     return [
@@ -30,6 +32,10 @@ const nextConfig = {
       {
         source: "/v1/devices/:path*",
         destination: `${api.origin}/v1/devices/:path*`,
+      },
+      {
+        source: "/v1/history/:path*",
+        destination: `${api.origin}/v1/history/:path*`,
       },
       { source: "/v1/models", destination: `${api.origin}/v1/models` },
       {

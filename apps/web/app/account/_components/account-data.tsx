@@ -1,11 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import styles from "../account.module.css";
+
+export const AccountId = createContext<string | null>(null);
+
+export function useAccountId() {
+  const id = useContext(AccountId);
+  if (!id) throw new Error("Account data requires a signed-in user.");
+  return id;
+}
 
 type State<T> =
   | { status: "pending" }
-  | { status: "error" | "expired" }
+  | { status: "error" | "expired" | "missing" }
   | { status: "ready"; data: T };
 
 type ResponseState<T> = { url: string; revision: number; result: State<T> };
@@ -14,6 +22,7 @@ export function useAccountData<T>(
   url: string,
   schema: { parse(value: unknown): T },
 ) {
+  const accountId = useAccountId();
   const [revision, setRevision] = useState(0);
   const [response, setResponse] = useState<ResponseState<T> | null>(null);
   useEffect(() => {
@@ -22,12 +31,16 @@ export function useAccountData<T>(
       const result = await fetch(url, {
         credentials: "same-origin",
         cache: "no-store",
+        redirect: "error",
+        headers: { "X-Harness-Account": accountId },
         signal: AbortSignal.any([
           controller.signal,
           AbortSignal.timeout(20_000),
         ]),
       });
-      if (result.status === 401) return { status: "expired" };
+      if (result.status === 401 || result.status === 403)
+        return { status: "expired" };
+      if (result.status === 404) return { status: "missing" };
       if (!result.ok) return { status: "error" };
       return { status: "ready", data: schema.parse(await result.json()) };
     }
@@ -36,7 +49,7 @@ export function useAccountData<T>(
     }
     void load().then(done, () => done({ status: "error" }));
     return () => controller.abort();
-  }, [revision, schema, url]);
+  }, [accountId, revision, schema, url]);
 
   const state: State<T> =
     response?.url === url && response.revision === revision
@@ -49,7 +62,7 @@ export function DataStatus({
   status,
   refresh,
 }: {
-  status: "pending" | "error" | "expired";
+  status: "pending" | "error" | "expired" | "missing";
   refresh: () => void;
 }) {
   if (status === "pending") return <p role="status">Loading account data…</p>;

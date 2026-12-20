@@ -2,8 +2,16 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import styles from "../account.module.css";
 
+const sections = {
+  usage: "Usage",
+  history: "History",
+  devices: "Devices",
+};
+
+export type AccountSection = keyof typeof sections;
+
 type Props = {
-  section: "usage" | "devices";
+  section: AccountSection;
   email: string;
   busy: boolean;
   signOut: () => void;
@@ -21,18 +29,15 @@ export function AccountFrame({
     <div className={styles.frame}>
       <div className={styles.accountBar}>
         <nav aria-label="Account">
-          <Link
-            href="/account/usage"
-            aria-current={section === "usage" ? "page" : undefined}
-          >
-            Usage
-          </Link>
-          <Link
-            href="/account/devices"
-            aria-current={section === "devices" ? "page" : undefined}
-          >
-            Devices
-          </Link>
+          {Object.entries(sections).map(([path, label]) => (
+            <Link
+              key={path}
+              href={`/account/${path}`}
+              aria-current={section === path ? "page" : undefined}
+            >
+              {label}
+            </Link>
+          ))}
         </nav>
         <div className={styles.identity}>
           <span>{email}</span>
