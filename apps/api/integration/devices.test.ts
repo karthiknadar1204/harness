@@ -104,6 +104,7 @@ test("only active sessions of the viewer are visible without private session fie
     expect(JSON.stringify(rows)).not.toContain(value);
   }
   expect(await revoke(owner.headers, current.id)).toBe(409);
+  expect(await revoke(owner.headers, expired.session.id)).toBe(404);
   expect(await revoke(stranger.headers, other.id)).toBe(404);
   expect(await revoke(owner.headers, "missing")).toBe(404);
   expect(await revoke(owner.headers, "%2F")).toBe(404);
@@ -140,7 +141,6 @@ async function settledRequest(userId: string) {
     provider: "openai",
     pricing: model.pricing,
     reservedUsd: "0.01",
-    dailyLimitUsd: "0.05",
     requestsPerMinute: 10,
     leaseMs: 120000,
   });
@@ -182,7 +182,7 @@ test("revoking an approved CLI immediately blocks new calls and preserves accoun
     revoke(owner.headers, target.id),
   ]);
   expect(attempts.sort()).toEqual([204, 404]);
-  for (const path of ["/api/me", "/v1/devices", "/v1/usage"]) {
+  for (const path of ["/api/me", "/v1/devices", "/v1/usage", "/v1/usage/report"]) {
     expect((await fetch(base + path, { headers: cli.headers })).status).toBe(401);
   }
   const next = { ...request, callId: crypto.randomUUID() };

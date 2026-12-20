@@ -10,7 +10,7 @@
     "start": "bun run src/server.ts",
     "test": "bun test ./test",
     "test:integration": "bun test ./integration --timeout 20000",
-    "test:e2e": "bun test ./e2e/device.test.ts && bun test ./e2e/history.test.ts"
+    "test:e2e": "bun test ./e2e/device.test.ts && bun test ./e2e/history.test.ts && bun test ./e2e/usage.test.ts"
   },
   "dependencies": {
     "@repo/account-db": "workspace:*",

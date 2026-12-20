@@ -4,6 +4,7 @@ import { migrateAccounts } from "@repo/account-db/migrations";
 import { chromium } from "playwright";
 import { createApp } from "../src/app.ts";
 import { listen } from "../src/listen.ts";
+import type { GenerationConfig } from "../src/services/quota.ts";
 import { testAccounts } from "../testing/accounts.ts";
 import { createTestDatabase } from "../testing/database.ts";
 import { firstModel, holdPreferenceResponse, secondModel } from "./preferences.ts";
@@ -42,7 +43,7 @@ async function startWebsite() {
 
 type Cleanup = Array<() => Promise<unknown>>;
 
-async function startDevices(cleanup: Cleanup) {
+async function startDevices(cleanup: Cleanup, generation: GenerationConfig | null) {
   const database = await createTestDatabase();
   cleanup.unshift(database.close);
   const { db } = database;
@@ -61,10 +62,11 @@ async function startDevices(cleanup: Cleanup) {
   const app = createApp({
     auth,
     db,
+    generation,
     models: {
       catalogue: "bundled",
       accounts: new Map(),
-      allowedModels: [firstModel, secondModel],
+      allowedModels: generation ? null : [firstModel, secondModel],
     },
   });
   const response = holdPreferenceResponse(app);
@@ -85,19 +87,23 @@ async function startDevices(cleanup: Cleanup) {
   const otherPage = await browser.newPage({ baseURL: origin });
   otherPage.setDefaultTimeout(8_000);
   await otherPage.context().addCookies(other.cookies);
-  return { db, stopWebsite, page, otherPage, terminal, login, response };
+  return { db, stopWebsite, page, otherPage, terminal, login, other, response };
 }
 
-export function deviceTest(
-  name: string,
-  run: (devices: Awaited<ReturnType<typeof startDevices>>, cleanup: Cleanup) => Promise<void>,
-) {
-  test(name, async () => {
-    const cleanup: Cleanup = [];
-    try {
-      await run(await startDevices(cleanup), cleanup);
-    } finally {
-      for (const close of cleanup) await close();
-    }
-  }, 90_000);
+type Scenario = (
+  devices: Awaited<ReturnType<typeof startDevices>>,
+  cleanup: Cleanup,
+) => Promise<void>;
+
+export async function withDevices(generation: GenerationConfig | null, run: Scenario) {
+  const cleanup: Cleanup = [];
+  try {
+    await run(await startDevices(cleanup, generation), cleanup);
+  } finally {
+    for (const close of cleanup) await close();
+  }
+}
+
+export function deviceTest(name: string, run: Scenario) {
+  test(name, () => withDevices(null, run), 90_000);
 }
