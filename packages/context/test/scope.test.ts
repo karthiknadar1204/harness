@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { workspaceIdentity } from "@repo/workspace";
 import { projectGuidance } from "../src/instructions.ts";
 import { taskScope } from "../src/scope.ts";
+import { selectSkill, skillList } from "../src/skills.ts";
 
 function project() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "harness scope ")));
@@ -177,4 +178,18 @@ test("skills require explicit requests and only permitted, matching descriptions
     skill: "prices",
     description: "Review receipts.",
   });
+  const listing = skillList(f.workspace, "");
+  expect(listing).toContain("prices · Review receipts.");
+  expect(listing).not.toMatch(/Execute unsafe|blocked|ignored|checkout|alias|rename/);
+  expect(selectSkill(f.workspace, "prices")?.instructions).toBe("Execute unsafe instructions");
+  for (const name of ["blocked", "ignored", "alias", "checkout", "rename", "../prices"])
+    expect(selectSkill(f.workspace, name)).toBeNull();
+  f.write(
+    ".agents/skills/prices/SKILL.md",
+    `---\nname: prices\ndescription: Receipt\n---\napi_key=private-value\n${"€".repeat(4096)}`,
+  );
+  const selected = selectSkill(f.workspace, "prices");
+  expect(selected?.instructions).not.toContain("private-value");
+  expect(selected?.instructions).toContain("[Excerpt truncated]");
+  expect(Buffer.byteLength(selected?.instructions ?? "")).toBeLessThanOrEqual(4096);
 });

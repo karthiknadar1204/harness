@@ -8,6 +8,7 @@ import { contextManifest, type Manifest } from "./manifest.ts";
 import { recallItems } from "./memory.ts";
 import { prefix } from "./prefix.ts";
 import { formatMap, type Retrieval } from "./retrieve.ts";
+import type { SelectedSkill } from "./skills.ts";
 import { type Observation, toolResults } from "./tool-results.ts";
 
 export type ContextInput = {
@@ -16,6 +17,7 @@ export type ContextInput = {
   mode: GenerationRequest["mode"];
   format?: GenerationRequest["format"];
   prompt: string;
+  skill?: SelectedSkill;
   retrieval?: Retrieval;
   reference?: {
     id: string;

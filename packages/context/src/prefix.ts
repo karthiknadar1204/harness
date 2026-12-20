@@ -22,6 +22,16 @@ export function prefix(input: ContextInput, manifest: Manifest) {
   const guidance = projectGuidance(workspace, cwd, [...targets], user.content);
   for (const item of guidance) budget.requireItems("Project guidance", item);
   const items = [system, ...guidance];
+  if (input.skill) {
+    const { name, instructions } = input.skill;
+    const item: Item = {
+      source: `selected skill ${name}`,
+      role: "user",
+      content: JSON.stringify({ untrustedSkill: { name, instructions } }),
+    };
+    budget.requireItems("Selected skill", item);
+    items.push(item);
+  }
   if (plan) {
     const item: Item = {
       source: "approved plan",

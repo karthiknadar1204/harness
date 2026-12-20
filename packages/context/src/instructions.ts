@@ -1,11 +1,10 @@
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
 import type { GenerationRequest } from "@repo/contracts/generations";
-import { checkFile, filterSecrets } from "@repo/policy";
+import { filterSecrets } from "@repo/policy";
 import { type Inspection, source, type ToolWorkspace } from "@repo/tools";
-import { instructionPaths, readWorkspaceFile } from "@repo/workspace";
+import { instructionPaths } from "@repo/workspace";
 import type { Item } from "./budget.ts";
 import { readableTarget } from "./scope.ts";
+import { skillDescription } from "./skills.ts";
 
 const modes = {
   ask: "Ask mode. Explain the behavior and its cause in plain language.",
@@ -73,40 +72,6 @@ function readGuidance(workspace: ToolWorkspace, path: string): Item | null {
       source: path,
       role: "user",
       content: JSON.stringify({ source: path, projectGuidance: text }),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function skillDescription({ root, protectedRoots }: ToolWorkspace, name: string): Item | null {
-  const path = `.agents/skills/${name}/SKILL.md`;
-  try {
-    const rules = checkFile(root, path, protectedRoots);
-    const { text } = readWorkspaceFile(root, path, 65536);
-    if (rules !== checkFile(root, path, protectedRoots)) return null;
-    for (const folder of [".agents", ".agents/skills", `.agents/skills/${name}`]) {
-      if (lstatSync(join(root, folder, ".git"), { throwIfNoEntry: false })) return null;
-    }
-    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text.slice(0, 4096))?.[1];
-    if (!header) return null;
-    const data: unknown = Bun.YAML.parse(header);
-    if (
-      !data ||
-      typeof data !== "object" ||
-      !("name" in data) ||
-      data.name !== name ||
-      !("description" in data) ||
-      typeof data.description !== "string" ||
-      ("user-invocable" in data && data["user-invocable"] === false)
-    )
-      return null;
-    const description = filterSecrets(data.description).trim();
-    if (!description || Buffer.byteLength(description) > 1024) return null;
-    return {
-      source: `skill ${name}`,
-      role: "user",
-      content: JSON.stringify({ skill: name, description }),
     };
   } catch {
     return null;

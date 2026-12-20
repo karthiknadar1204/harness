@@ -5,6 +5,8 @@ import {
   inputAllowance,
   type ProjectRetrieval,
   requestLimits,
+  selectSkill,
+  skillRequest,
 } from "@repo/context";
 import {
   type GenerationEvent,
@@ -68,8 +70,16 @@ function stop(callId: OperationKey, code: Failure, reason: string): ContextResul
   };
 }
 
-function contextPrompt({ db, state, prompt }: Options): Pick<ContextInput, "prompt" | "reference"> {
+type Question = Pick<ContextInput, "prompt" | "reference" | "skill">;
+function contextPrompt({ db, state, prompt, workspace }: Options): Question {
   const text = prompt.trimStart();
+  const selected = skillRequest.exec(text.trim());
+  if (selected?.[1] && selected[2]) {
+    const skill = selectSkill(workspace, selected[1]);
+    if (!skill)
+      throw new ConversationChanged("Skill unavailable. Inspect /skills in this project.");
+    return { prompt: selected[2], skill };
+  }
   if (!text.startsWith("@history:")) return { prompt };
   const match = /^@history:([\w-]+)(?::([1-9]\d{0,5}))?\s+(\S[\s\S]*)$/.exec(text);
   if (!match?.[1] || !match[3])
@@ -100,6 +110,7 @@ export async function* runContext(input: Options): AsyncGenerator<GenerationEven
   const claim = beginContext(db, {
     cwd: relative(workspace.root, input.cwd),
     localWindow: input.localWindow,
+    ...(question.skill ? { skillDigest: fingerprint(question.skill) } : {}),
     state,
     prompt,
     key,
@@ -168,7 +179,7 @@ function responseFormat(
 async function inspectTurn(
   input: Options,
   turn: Attempt,
-  question: Pick<ContextInput, "prompt" | "reference">,
+  question: Question,
 ): Promise<ContextResult> {
   const {
     db,
@@ -273,6 +284,11 @@ async function inspectTurn(
       return stop(key, "stale", "evidence changed");
     if (lessons.length && fingerprint(lessons) !== fingerprint(recallForStep()))
       return stop(key, "stale", "project lessons changed");
+    if (
+      question.skill &&
+      selectSkill(workspace, question.skill.name)?.version !== question.skill.version
+    )
+      return stop(key, "stale", "selected skill changed");
     const cost = reserveCost(selection?.model ?? null, report.estimated, outputTokens);
     if (!(budget.spent + cost <= limits.usd)) return stop(key, "limit", "cost limit");
     budget.steps++;
