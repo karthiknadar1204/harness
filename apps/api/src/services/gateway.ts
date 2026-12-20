@@ -8,6 +8,7 @@ import { headerGenerationId, openGatewayStream } from "./gateway-rate-limit.ts";
 
 export const managedModel = "openai/gpt-5-mini";
 export const managedProvider = "azure";
+const minimumReviewTokens = 1024;
 
 const metadataSchema = z.object({
   generationId: z.string().optional(),
@@ -156,7 +157,13 @@ export async function streamGateway({
     maxOutputTokens: request.maxOutputTokens,
     providerOptions: {
       gateway: { order: [managedProvider], only: [managedProvider], sessionId },
-      openai: { reasoningEffort: "minimal", store: false },
+      openai: {
+        reasoningEffort:
+          request.format === "review" && request.maxOutputTokens >= minimumReviewTokens
+            ? "low"
+            : "minimal",
+        store: false,
+      },
     },
     abortSignal: signal,
     onError: () => undefined,
