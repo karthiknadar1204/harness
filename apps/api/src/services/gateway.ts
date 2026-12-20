@@ -38,17 +38,19 @@ function metering(usage: LanguageModelUsage, cost: unknown): Usage {
   });
 }
 
+export const gatewayFetch = Object.assign(
+  (url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+    fetch(url, {
+      ...init,
+      keepalive: false,
+      redirect: "error",
+      signal: init?.signal ?? AbortSignal.timeout(5_000),
+    }),
+  { preconnect: fetch.preconnect },
+);
+
 export function managedGateway(apiKey: string) {
-  const send = Object.assign(
-    (url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
-      fetch(url, {
-        ...init,
-        redirect: "error",
-        signal: init?.signal ?? AbortSignal.timeout(5_000),
-      }),
-    { preconnect: fetch.preconnect },
-  );
-  return createGateway({ apiKey, fetch: send });
+  return createGateway({ apiKey, fetch: gatewayFetch });
 }
 export type ManagedGateway = ReturnType<typeof managedGateway>;
 
