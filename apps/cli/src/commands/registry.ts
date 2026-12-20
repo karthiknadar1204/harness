@@ -34,6 +34,7 @@ import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
 import { contextCommand } from "../terminal/references.ts";
 import { artifactCommand } from "./artifacts.ts";
+import { assess } from "./assessment.ts";
 import { compactCommand, compactReplay, invalidCompact } from "./context.ts";
 import { diffCommand } from "./edits.ts";
 import { memoryCommand, memoryRequest } from "./memory.ts";
@@ -239,6 +240,21 @@ export async function openController({
   return {
     execute,
     sessions,
+    async assess(input: string, key: OperationKey, state: CommandState, signal: AbortSignal) {
+      await this.verifySession();
+      return assess({
+        db,
+        workspace: tools,
+        state,
+        provider,
+        choice,
+        context,
+        destination,
+        input,
+        key,
+        signal,
+      });
+    },
     async navigate(input: string, key: OperationKey, signal: AbortSignal) {
       sessions.trust();
       const result = await navigation(tools, retrieval, workspace.cwd, input, key, signal);

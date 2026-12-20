@@ -103,6 +103,36 @@ test("learning controls are independent of recall and private commands replay by
   expect(exec(t, ...key, "/memory on").text).toContain("another conversation");
 }, 20000);
 
+test("model review requires a revision, a matching provider and explicit learning consent", async () => {
+  using t = terminalFixture();
+  using db = await journal(t);
+  const {
+    lesson: { id },
+  } = verifiedLesson(t, db);
+  const route = [
+    "--provider",
+    "local",
+    "--model",
+    "local/reviewer",
+    "--base-url",
+    "http://127.0.0.1:1/v1",
+  ];
+  const input = `/learning review ${id}@1`;
+  interactive(t, [
+    { send: `${input} via managed\r` },
+    { expect: "Select --provider managed explicitly" },
+  ]);
+  expect(exec(t, ...route, input).text).toContain("via local|direct|managed");
+  expect(exec(t, ...route, `${input} via direct`).text).toContain("--provider direct explicitly");
+  expect(exec(t, ...route, `${input} via local`).text).toContain("Learning paused");
+  expect(exec(t, "/learning on").code).toBe(0);
+  expect(exec(t, ...route, `/learning review ${id}@2 via local`).text).toContain(
+    "pending lesson changed",
+  );
+  expect(exec(t, "/learning").text).toContain("model requests 0");
+  expect(exec(t, "/memory review").text).toContain("revision 1 · pending");
+}, 20000);
+
 test("edited drafts require a new approval, and suppression survives a rejected replacement", async () => {
   using t = terminalFixture();
   using db = await journal(t);

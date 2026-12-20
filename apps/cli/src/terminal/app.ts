@@ -10,6 +10,7 @@ import { type CommandEvents, type CommandState, commandInputSchema } from "@repo
 import { maxPromptLength, type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import type { EditMessage, PendingEdit, PendingTool, ToolResult } from "@repo/tools";
 import { CopyError } from "@repo/verify";
+import { assessmentRequest } from "../commands/assessment.ts";
 import { memoryRequest } from "../commands/memory.ts";
 import { isNavigation } from "../commands/navigation.ts";
 import { type Controller, ConversationChanged } from "../commands/registry.ts";
@@ -258,6 +259,12 @@ export async function runTerminal(controller: Controller, initial: CommandState,
   async function request(input: string, key: OperationKey, signal: AbortSignal) {
     const usage = input.trim() === "/usage";
     try {
+      if (assessmentRequest.test(input.trim())) {
+        progress("Reviewing lesson evidence");
+        const events = await controller.assess(input, key, state, signal);
+        if (!closing) show(events, input);
+        return;
+      }
       if (usage) {
         progress("Loading usage");
         const report = await controller.usage(state, signal);
@@ -359,7 +366,11 @@ export async function runTerminal(controller: Controller, initial: CommandState,
       }
       if (toolName(input)) return beginTool(input);
       const key = operationKeySchema.parse(crypto.randomUUID());
-      if (input.trim() === "/usage" || controller.canGenerate(input, state)) {
+      if (
+        input.trim() === "/usage" ||
+        assessmentRequest.test(input.trim()) ||
+        controller.canGenerate(input, state)
+      ) {
         const abort = new AbortController();
         return track(abort, request(input, key, abort.signal));
       }

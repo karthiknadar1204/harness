@@ -41,6 +41,8 @@ Context runs save filtered excerpts, inspections and model calls in the local jo
                                Keep the newest two in full. Originals remain in /history.
   /context [step]              Inspect the local summary or a recorded model request
   /learning [on|pause|run]     Opt into local reviews of verified fixes
+  /learning review <id>@<revision> via local|direct|managed
+                               Send evidence once to the selected provider for advice
   /memory review [id]          Review evidence before approving a lesson
   /memory why                  Explain recall in the latest context request
   /memory test <id>            Propose a regression test with Code and --context

@@ -74,6 +74,8 @@ const commands = {
 } satisfies Partial<Record<CommandName, string>>;
 const tools = [
   "Project lessons · IDs may include @revision",
+  "/learning review <id>@<revision> via local|direct|managed",
+  "                             Send evidence once to the selected provider for advice",
   "/memory review [id]          Inspect lessons, evidence and scope",
   "/memory list                 List local revisions",
   "/memory why                  Explain the latest context request",

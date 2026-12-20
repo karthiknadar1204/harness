@@ -40,6 +40,23 @@ const match = review.match(/Lesson ([\da-f-]{36}) · revision 1 · pending/)?.[1
 assert.ok(match, "Expected a pending lesson for the verified receipt fix.");
 const id = match;
 assert.ok(review.includes(suites[1]), "Review did not show the verified check.");
+const assess = () =>
+  project.exec(
+    "--provider",
+    "local",
+    "--model",
+    initial,
+    "--base-url",
+    baseURL,
+    "--request-id",
+    "receipt-review",
+    `/learning review ${id}@1 via local`,
+  );
+const advisory = assess();
+assert.match(advisory, /Model review · (supported|skip)/);
+assert.equal(assess(), advisory);
+assert.match(project.exec("/learning"), /model requests 1 · unknown costs 0/);
+assert.equal(project.exec("/memory review"), review);
 
 project.edit("src/cart.js", "formatCents(total(cart))", "formatCents(subtotal(cart))");
 const checks = new Map(suites.map((path) => [path, project.verify(path)]));
@@ -91,6 +108,7 @@ const report = {
   initial,
   followup,
   receipt,
+  advisory: advisory.split(" · ")[1],
   checks: Object.fromEntries(checks),
   decisions: [pending, approved, unrelated, disabled, wrong, restored, withdrawn],
   approvedChangedChoice: pending.selected !== approved.selected,

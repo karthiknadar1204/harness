@@ -7,6 +7,7 @@ export {
   inferenceBudget,
   limits as contextLimits,
   promptLimits,
+  reserveCost,
 } from "./limits.ts";
 export { runContext } from "./loop.ts";
 export { regressionRequest } from "./modes/regression.ts";

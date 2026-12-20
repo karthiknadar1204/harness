@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { reviewStats, runReview } from "@repo/learning";
+import { assessmentStats, reviewStats, runReview } from "@repo/learning";
 import { requireScope } from "@repo/session";
 
 export function settings(db: Database) {
@@ -16,12 +16,14 @@ export function settings(db: Database) {
 export function learningStatus(db: Database) {
   const mode = settings(db);
   const stats = reviewStats(db);
+  const assessments = assessmentStats(db);
   return [
-    `Learning · ${mode.enabled ? "on" : "paused"} · local reviews only`,
+    `Learning · ${mode.enabled ? "on" : "paused"} · automatic reviews run locally`,
     `Recall · ${mode.recall ? "on" : "off"} · approved lessons only with --context`,
     `Reviews · ${stats.queued} queued · ${stats.running} running · ${stats.proposed} proposed · ${stats.skipped} skipped · ${stats.failed} failed`,
-    `Review cost · $${stats.costUsd.toFixed(2)} · no model calls`,
+    `Review cost · $${stats.costUsd.toFixed(stats.costUsd ? 6 : 2)} reported · model requests ${assessments?.calls ?? 0} · unknown costs ${assessments?.unknown ?? 0}`,
     "/learning on · /learning pause · /learning run · /memory review",
+    "/learning review <id>@<revision> via local|direct|managed sends evidence once to the selected provider.",
   ].join("\n");
 }
 
