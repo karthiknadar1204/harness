@@ -513,6 +513,10 @@ test("an older search disappears only when newer delivered reads cover every hit
   expect(covered.evidence.filter((file) => file.path === "src/tax.ts")).toHaveLength(2);
   expect(covered.reads).toEqual(covered.evidence);
   expect(covered.messages.at(-1)?.content).toContain("taxRate * 3");
+  const requested = await buildContext({ ...input, prompt: "Trace taxRate across the project." });
+  const position = requested.manifest.findIndex((item) => item.source === "search src/tax.ts");
+  expect(requested.manifest[position - 1]?.source).toBe("action 1");
+  expect(requested.messages[position]?.content).toContain("taxRate * 3");
 });
 
 test("a tight window reserves the latest pair and the requested source before unrelated reads", async () => {
@@ -520,10 +524,10 @@ test("a tight window reserves the latest pair and the requested source before un
   const { input, write, inspect } = data;
   input.contextWindow = 5700;
   input.outputTokens = 512;
-  input.prompt = "Check src/requested.ts.";
+  input.prompt = "Check src/requested.ts for TS errors.";
   for (const name of ["requested", "unrelated"]) {
     const path = `src/${name}.ts`;
-    write(path, `export const ${name} = "${"a".repeat(1400)}";`);
+    write(path, `export const ${name} = "${"a".repeat(1400)}";\nexport const errors = 0;`);
     await inspect({ tool: "read", path, start: 1, end: 1 });
   }
   await readNewerBatch(data);
@@ -552,6 +556,8 @@ test("old large reads become paired excerpts, losing citation and edit authority
   expect(first.reads).toHaveLength(1);
   await readNewerBatch(data);
   const older = await buildContext(input);
+  const extensionOnly = await buildContext({ ...input, prompt: "Check for TS errors." });
+  expect(extensionOnly.reads.some((file) => file.path === path)).toBe(false);
   expect(older.reads.some((file) => file.path === path)).toBe(false);
   expect(older.evidence.some((file) => file.path === path)).toBe(false);
   expect(older.reads).toHaveLength(4);

@@ -7,8 +7,8 @@ import {
   coveredSearch,
   matchesTask,
   type Observation,
+  priority,
   type RetentionScope,
-  relevant,
   repetitiveRead,
 } from "./retention.ts";
 
@@ -35,7 +35,7 @@ function excerpt(result: InspectionResult, full: Item, scope: RetentionScope | n
   if (lines.length < 3) return null;
   const first = lines[0];
   const last = lines.at(-1);
-  const match = scope && lines.find((line) => matchesTask(line.replace(/^[^:]+:\d+: /, ""), scope));
+  const match = scope && lines.find((line) => matchesTask(line, scope));
   const text = match
     ? [`… ${lines.length - 1} other lines omitted …`, match].join("\n")
     : [first, `… ${lines.length - 2} lines omitted …`, last].join("\n");
@@ -75,16 +75,19 @@ export function toolResults(
     }
     seen.add(key);
     const latest = i === actions.length - 1;
-    const focused = scope !== null && relevant(entry, scope);
+    const rank = latest ? "latest" : priority(entry, scope);
     const oldBatch = scope !== null && i < actions.length - 4;
-    candidates.push({ i, entry, call, output, source, latest, focused, oldBatch });
+    candidates.push({ i, entry, call, output, source, rank, oldBatch } as const);
   }
-  candidates.sort(
-    (a, b) => Number(b.latest) - Number(a.latest) || Number(b.focused) - Number(a.focused),
-  );
-  for (const { i, entry, call, output, source, latest, focused, oldBatch } of candidates) {
+  const order = { latest: 0, requested: 1, relevant: 2, other: 3 };
+  candidates.sort((a, b) => order[a.rank] - order[b.rank]);
+  for (const { i, entry, call, output, source, rank, oldBatch } of candidates) {
     const { result } = entry;
-    if (oldBatch && entry.action.tool === "search") {
+    if (
+      oldBatch &&
+      entry.action.tool === "search" &&
+      !scope?.terms.has(entry.action.query.toLowerCase())
+    ) {
       const reads = delivered
         .slice(i + 1)
         .flatMap((item) => (item.action.tool === "read" ? item.result.files : []));
@@ -93,13 +96,14 @@ export function toolResults(
         continue;
       }
     }
-    const older = oldBatch && !focused && estimate(output) > 2048;
+    const older = oldBatch && rank === "other" && estimate(output) > 2048;
     if (older && repetitiveRead(entry)) {
       omit(source, "older result outside recent action batch");
       continue;
     }
-    const brief = latest ? null : excerpt(result, output, focused ? scope : null);
-    if (latest) budget.requireItems("Latest result", call, output);
+    const brief =
+      rank === "latest" ? null : excerpt(result, output, rank === "other" ? null : scope);
+    if (rank === "latest") budget.requireItems("Latest result", call, output);
     else if ((older && brief) || !budget.reserve(call, output)) {
       if (brief && budget.reserve(call, brief)) {
         pairs[i] = [call, brief];

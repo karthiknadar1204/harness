@@ -9,30 +9,31 @@ export function retentionScope(input: ContextInput, prompt: string) {
   const { workspace, cwd, plan, retrieval } = input;
   const task = retrieval?.scope ?? promptScope(workspace, cwd, prompt);
   const approved = plan ? promptScope(workspace, cwd, filterSecrets(plan)) : null;
-  const paths = new Set([
-    ...task.mentioned,
-    ...(retrieval?.scope.changed ?? []),
-    ...(approved?.mentioned ?? []),
-  ]);
+  const paths = new Set([...task.mentioned, ...(approved?.mentioned ?? [])]);
+  const changed = new Set(retrieval?.scope.changed);
   const terms = new Set(
     [...task.terms, ...(approved?.terms ?? [])].map((term) => term.toLowerCase()),
   );
-  return { paths, terms };
+  return { paths, changed, terms };
 }
 
 export type RetentionScope = ReturnType<typeof retentionScope>;
 
 export function matchesTask(text: string, scope: RetentionScope) {
   const words = filterSecrets(text)
+    .replace(/^[^:\n]+:\d+: /gm, "")
     .toLowerCase()
     .match(/[\p{L}_][\p{L}\p{N}_]*/gu);
   return words?.some((word) => scope.terms.has(word)) ?? false;
 }
 
-export function relevant({ action, result }: Observation, scope: RetentionScope) {
-  if (action.tool === "diagnostics") return true;
-  if (result.files.some((file) => scope.paths.has(file.path))) return true;
-  return matchesTask(result.text, scope);
+export function priority({ action, result }: Observation, scope: RetentionScope | null) {
+  if (!scope) return "other";
+  if (action.tool === "read" && scope.paths.has(action.path)) return "requested";
+  if (action.tool === "diagnostics") return "relevant";
+  if (result.files.some((file) => scope.paths.has(file.path) || scope.changed.has(file.path)))
+    return "relevant";
+  return matchesTask(result.text, scope) ? "relevant" : "other";
 }
 
 export function coveredSearch(result: InspectionResult, reads: Evidence[]) {
