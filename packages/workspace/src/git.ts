@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { dirname, join } from "node:path";
 import { openParent, workspaceIdentity } from "./paths.ts";
@@ -57,6 +57,66 @@ function gitOutput(root: string, ...args: string[]) {
   const result = Bun.spawnSync(gitCommand(root, args));
   if (!result.success || result.stderr.length) throw new Error("Cannot inspect Git state.");
   return result.stdout;
+}
+
+export function verifiedProject(root: string) {
+  try {
+    const [top, common, gitDir] = gitOutput(
+      root,
+      "rev-parse",
+      "--path-format=absolute",
+      "--show-toplevel",
+      "--git-common-dir",
+      "--git-dir",
+    )
+      .toString()
+      .trimEnd()
+      .split("\n");
+    if (
+      top !== root ||
+      !common ||
+      !gitDir ||
+      realpathSync(root) !== root ||
+      realpathSync(common) !== common
+    )
+      return null;
+    const marker = join(root, ".git");
+    const stat = lstatSync(common, { bigint: true });
+    if (!stat.isDirectory() || common !== join(dirname(common), ".git")) return null;
+    if (gitDir === common) {
+      if (marker !== common || !lstatSync(marker).isDirectory()) return null;
+    } else {
+      if (
+        !lstatSync(marker).isFile() ||
+        dirname(gitDir) !== join(common, "worktrees") ||
+        realpathSync(gitDir) !== gitDir
+      )
+        return null;
+      const back = join(gitDir, "gitdir");
+      const info = lstatSync(back);
+      if (!info.isFile() || info.size > 8192 || readFileSync(back, "utf8").trimEnd() !== marker)
+        return null;
+    }
+    const id = createHash("sha256")
+      .update(
+        JSON.stringify([common, String(stat.dev), String(stat.ino), String(stat.birthtimeNs)]),
+      )
+      .digest("hex");
+    return { id, common };
+  } catch {
+    return null;
+  }
+}
+
+export function linkedWorktrees(root: string, projectId: string) {
+  if (verifiedProject(root)?.id !== projectId) return [];
+  const trees = gitOutput(root, "worktree", "list", "--porcelain", "-z").toString().split("\0\0");
+  return trees.flatMap((entry) => {
+    const candidate = entry.split("\0")[0]?.match(/^worktree (.+)$/)?.[1];
+    return candidate && candidate !== root && verifiedProject(candidate)?.id === projectId
+      ? [candidate]
+      : [];
+  });
 }
 
 function revision(path: string) {

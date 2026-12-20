@@ -22,7 +22,14 @@ export {
   recordContextStep,
 } from "./context.ts";
 export { repairEvidence } from "./continuity.ts";
-export { type AccountScope, openAccountJournal, openJournal, requireScope } from "./db.ts";
+export {
+  type AccountScope,
+  openAccountJournal,
+  openJournal,
+  type ProjectScope,
+  readLinkedJournal,
+  requireScope,
+} from "./db.ts";
 export { recordDecision, type ToolDecision } from "./decisions.ts";
 export { listEvents } from "./events.ts";
 export { conversationExport, type ExportFormat } from "./export.ts";

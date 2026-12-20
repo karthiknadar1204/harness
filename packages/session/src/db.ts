@@ -1,6 +1,7 @@
 import { Database, SQLiteError } from "bun:sqlite";
+import { lstatSync } from "node:fs";
 import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fingerprint, type JournalScope, journalScopeSchema } from "@repo/contracts/operations";
 import { outsideWorkspace } from "@repo/workspace";
 import initial from "../migrations/0001.sql" with { type: "text" };
@@ -142,6 +143,39 @@ export function requireScope(db: Database, kind: "project" | "account") {
 
 export function openJournal({ stateDir, root, scope }: JournalOptions) {
   return openScopedJournal(stateDir, root, scope);
+}
+
+export type ProjectScope = Extract<JournalScope, { kind: "project" }>;
+
+export function readLinkedJournal<T>(
+  db: Database,
+  scope: ProjectScope,
+  worktreeId: string,
+  read: (source: Database) => T,
+): T | null {
+  requireScope(db, "project");
+  const matches = (source: Database, digest: string) =>
+    source
+      .query("SELECT 1 FROM journal_scope WHERE id=1 AND kind='project' AND digest=?")
+      .get(digest);
+  if (!matches(db, fingerprint(scope))) throw new Error("Project journal changed.");
+  const digest = fingerprint({ ...scope, worktreeId });
+  const file = join(dirname(db.filename), `${digest}.sqlite`);
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    const info = lstatSync(file + suffix, { throwIfNoEntry: false });
+    if (!info && suffix) continue;
+    if (
+      !info?.isFile() ||
+      info.nlink !== 1 ||
+      info.uid !== process.getuid?.() ||
+      (info.mode & 0o077) !== 0
+    )
+      return null;
+  }
+  using source = new Database(file, { readonly: true, strict: true });
+  source.exec("PRAGMA query_only=ON; BEGIN");
+  if (!matches(source, digest)) return null;
+  return read(source);
 }
 
 export function openAccountJournal({ stateDir, scope }: { stateDir: string; scope: AccountScope }) {
