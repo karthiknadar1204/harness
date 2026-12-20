@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type LanguageFile, languageQuery } from "../src/lsp.ts";
 
+const imports = new Map<string, string>();
 const files = [
   { path: "src/value.ts", text: "export function formatCents(n: number) { return n / 100; }" },
   { path: "src/index.ts", text: 'export { formatCents as cents } from "./value.ts";' },
@@ -26,14 +27,14 @@ const alias = { path: "src/client.ts", line: 2, column: 15 };
 
 test("definitions and references follow re-exports and aliases, ignoring shadowed names and strings", () => {
   const signal = AbortSignal.timeout(5000);
-  expect(languageQuery(files, alias, "definitions", signal)).toEqual([definition]);
-  const refs = languageQuery(files, definition, "references", signal);
+  expect(languageQuery(files, imports, alias, "definitions", signal)).toEqual([definition]);
+  const refs = languageQuery(files, imports, definition, "references", signal);
   expect(refs).toContainEqual(alias);
   expect(refs).toContainEqual({ path: "src/view.tsx", line: 2, column: 18 });
   expect(new Set(refs.map(({ path }) => path))).toEqual(
     new Set(["src/value.ts", "src/index.ts", "src/client.ts", "src/view.tsx"]),
   );
-  expect(languageQuery(files, alias, "references", signal)).toEqual(refs);
+  expect(languageQuery(files, imports, alias, "references", signal)).toEqual(refs);
 });
 
 test("one-based positions use UTF-16 columns, preserve CRLF and reject out-of-range locations", () => {
@@ -42,7 +43,7 @@ test("one-based positions use UTF-16 columns, preserve CRLF and reject out-of-ra
   const text = 'const label = "💰"; const amount = 100;\r\namount;';
   const source = [{ path, text }];
   const at = { path, line: 2, column: 1 };
-  expect(languageQuery(source, at, "definitions", signal)).toEqual([
+  expect(languageQuery(source, imports, at, "definitions", signal)).toEqual([
     { path, line: 1, column: text.indexOf("amount") + 1 },
   ]);
   for (const location of [
@@ -51,7 +52,7 @@ test("one-based positions use UTF-16 columns, preserve CRLF and reject out-of-ra
     { ...at, line: 3 },
     { ...at, path: "missing.ts" },
   ])
-    expect(languageQuery(source, location, "references", signal)).toEqual([]);
+    expect(languageQuery(source, imports, location, "references", signal)).toEqual([]);
 });
 
 test("diagnostics use the supplied project and never include source literals or unresolved dependencies", () => {
@@ -68,6 +69,7 @@ test("diagnostics use the supplied project and never include source literals or 
   ].join("\n");
   const errors = languageQuery(
     [...files, { path: target.path, text }],
+    imports,
     target,
     "diagnostics",
     signal,
@@ -80,7 +82,7 @@ test("diagnostics use the supplied project and never include source literals or 
   expect(JSON.stringify(errors)).not.toMatch(/private|hidden|external|\/project|library.d.ts/);
   expect(errors.every((e) => e.message && e.path === target.path)).toBe(true);
   const broken = [{ path: target.path, text: "export const n = ;" }];
-  expect(languageQuery(broken, target, "diagnostics", signal)).toMatchObject([
+  expect(languageQuery(broken, imports, target, "diagnostics", signal)).toMatchObject([
     { code: 1109, line: 1, column: 18 },
   ]);
 });
@@ -90,11 +92,13 @@ test("a changed or omitted module cannot reuse definitions from another snapshot
   const next = files.map((file) =>
     file.path === definition.path ? { ...file, text: `\n\n${file.text}` } : file,
   );
-  expect(languageQuery(next, alias, "definitions", signal)).toEqual([{ ...definition, line: 3 }]);
+  expect(languageQuery(next, imports, alias, "definitions", signal)).toEqual([
+    { ...definition, line: 3 },
+  ]);
   const missing = files.filter((file) => file.path !== definition.path);
-  expect(languageQuery(missing, alias, "definitions", signal)).toEqual([]);
-  expect(languageQuery(missing, alias, "references", signal)).toEqual([]);
-  expect(languageQuery(files, alias, "definitions", signal)).toEqual([definition]);
+  expect(languageQuery(missing, imports, alias, "definitions", signal)).toEqual([]);
+  expect(languageQuery(missing, imports, alias, "references", signal)).toEqual([]);
+  expect(languageQuery(files, imports, alias, "definitions", signal)).toEqual([definition]);
 });
 
 test("the service excludes disk imports, hidden paths, project configuration and plugins", () => {
@@ -117,14 +121,20 @@ test("the service excludes disk imports, hidden paths, project configuration and
       },
     ];
     const call = { path, line: 2, column: 1 };
-    expect(languageQuery(source, call, "definitions", signal)).toEqual([]);
-    expect(languageQuery(source, call, "diagnostics", signal)).toEqual([]);
-    expect(languageQuery(source, { ...call, line: 3, column: 5 }, "definitions", signal)).toEqual(
-      [],
-    );
+    expect(languageQuery(source, imports, call, "definitions", signal)).toEqual([]);
+    expect(languageQuery(source, imports, call, "diagnostics", signal)).toEqual([]);
+    expect(
+      languageQuery(source, imports, { ...call, line: 3, column: 5 }, "definitions", signal),
+    ).toEqual([]);
     for (const file of source.slice(1))
       expect(
-        languageQuery(source, { path: file.path, line: 1, column: 14 }, "definitions", signal),
+        languageQuery(
+          source,
+          imports,
+          { path: file.path, line: 1, column: 14 },
+          "definitions",
+          signal,
+        ),
       ).toEqual([]);
     expect(existsSync(marker)).toBe(false);
   } finally {
@@ -135,9 +145,11 @@ test("the service excludes disk imports, hidden paths, project configuration and
 test("language queries enforce cancellation, input and result limits", () => {
   const signal = AbortSignal.timeout(5000);
   const inspect = (sources: LanguageFile[]) =>
-    languageQuery(sources, definition, "references", signal);
+    languageQuery(sources, imports, definition, "references", signal);
   const source = { path: definition.path, text: "export function formatCents() {}\n" };
-  expect(() => languageQuery(files, definition, "references", AbortSignal.abort())).toThrow();
+  expect(() =>
+    languageQuery(files, imports, definition, "references", AbortSignal.abort()),
+  ).toThrow();
   expect(() => inspect(Array(257).fill(source))).toThrow("Too many");
   expect(() => inspect([{ ...source, text: "🙂".repeat(524289) }])).toThrow("2 MiB");
   expect(() => inspect([source, source])).toThrow("Duplicate");

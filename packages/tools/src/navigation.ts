@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { collectSources, type ProjectSource, sourceIsCurrent } from "./catalog.ts";
 import { fits, result } from "./evidence.ts";
 import type { Inspection } from "./inspection.ts";
+import { workspaceExports } from "./language/packages.ts";
 import type { LanguageLocation } from "./lsp.ts";
 import type { ToolWorkspace } from "./workspace.ts";
 
@@ -26,16 +27,25 @@ function moduleName(path: string) {
   return path.replace(script, "").replace(/\/index$/, "");
 }
 
-function prioritize(files: ProjectSource[], target: ProjectSource, word: string | null) {
+function prioritize(
+  files: ProjectSource[],
+  target: ProjectSource,
+  word: string | null,
+  imports: ReadonlyMap<string, string>,
+) {
   const graph = new Map(files.map((file) => [moduleName(file.path), new Set<string>()]));
-  const specifier = /\b(?:from|import|require)(?:\s*\()?\s*["'](\.{1,2}\/[^"'\r\n]+)["']/g;
+  const specifier = /\b(?:from|import|require)(?:\s*\()?\s*["']([^"'\r\n]+)["']/g;
   for (const file of files) {
     const name = moduleName(file.path);
     const neighbors = graph.get(name);
     if (!neighbors) continue;
     for (const [, path] of file.text.matchAll(specifier)) {
       if (!path) continue;
-      const imported = moduleName(posix.join(posix.dirname(file.path), path));
+      const resolved = path.startsWith(".")
+        ? posix.join(posix.dirname(file.path), path)
+        : imports.get(path);
+      if (!resolved) continue;
+      const imported = moduleName(resolved);
       const dependency = graph.get(imported);
       if (!dependency) continue;
       neighbors.add(imported);
@@ -57,11 +67,12 @@ function prioritize(files: ProjectSource[], target: ProjectSource, word: string 
 }
 
 function select(files: readonly ProjectSource[], target: ProjectSource, word: string | null) {
+  const imports = workspaceExports(files);
   const scripts = files.filter((file) => script.test(file.path));
   const candidates =
     scripts.length > maxScripts ||
     scripts.reduce((n, file) => n + Buffer.byteLength(file.text), 0) > maxInputBytes
-      ? prioritize(scripts, target, word)
+      ? prioritize(scripts, target, word, imports)
       : scripts;
   const selected: ProjectSource[] = [];
   let remaining = maxInputBytes;
@@ -72,7 +83,7 @@ function select(files: readonly ProjectSource[], target: ProjectSource, word: st
     selected.push({ ...file, text: file.text.replace(/^\[REDACTED\]$/gm, "") });
     remaining -= bytes;
   }
-  return { selected, total: candidates.length };
+  return { selected, total: candidates.length, imports };
 }
 
 async function analyze(
@@ -84,12 +95,12 @@ async function analyze(
 ) {
   signal.throwIfAborted();
   if (!script.test(target.path)) return null;
-  const { selected, total } = select(files, target, word);
+  const { selected, total, imports } = select(files, target, word);
   const at = action.tool === "diagnostics" ? { path: action.path, line: 1, column: 1 } : action;
   const kind = action.tool === "definition" ? "definitions" : action.tool;
   try {
     const { languageQuery } = await import("./lsp.ts");
-    const locations = languageQuery(selected, at, kind, signal);
+    const locations = languageQuery(selected, imports, at, kind, signal);
     return { locations, count: selected.length, total };
   } catch {
     signal.throwIfAborted();

@@ -43,6 +43,38 @@ const diag = { tool: "diagnostics", path: "use.ts" } as const;
 const declaration = "export function amount(n:number) { return n + 1; }";
 const client = 'import { amount as run } from "./lib/value";\nrun("sensitive value");';
 
+test("declared workspace exports resolve aliases, follow manifest edits and ignore private targets", async () => {
+  using t = fixture();
+  t.write("package.json", JSON.stringify({ workspaces: ["packages/*"] }));
+  t.write("packages/totals/src/base.ts", declaration);
+  t.write("packages/totals/src/other.ts", `\n${declaration}`);
+  t.write("packages/totals/private/hidden.ts", declaration);
+  const manifest = (path: string) =>
+    t.write(
+      "packages/totals/package.json",
+      JSON.stringify({ name: "@shop/totals", exports: { ".": path, "./base": "./src/base.ts" } }),
+    );
+  manifest("./src/base.ts");
+  t.write("use.ts", client.replace("./lib/value", "@shop/totals"));
+  t.write("other.ts", client.replace("./lib/value", "@shop/totals/base"));
+  const first = await t.inspect(def);
+  expect(first.text).toContain("TypeScript definition");
+  expect(first.text).toContain("packages/totals/src/base.ts:1:17");
+  const found = await t.inspect({ ...refs, path: "packages/totals/src/base.ts" });
+  expect(found.text).toContain("use.ts:2:1");
+  expect(found.text).toContain("other.ts:2:1");
+  expect((await t.inspect(diag)).text).toContain("TS2345");
+  manifest("./src/other.ts");
+  expect((await t.inspect(def)).text).toContain("packages/totals/src/other.ts:2:17");
+  manifest("./private/hidden.ts");
+  const hidden = await t.inspect(def);
+  expect(hidden.text).toContain("Exact search fallback");
+  expect(hidden.text).not.toContain("hidden");
+  manifest("./src/base.ts");
+  t.write("package.json", "{}");
+  expect((await t.inspect(def)).text).toContain("Exact search fallback");
+}, 15000);
+
 test("local and managed navigation accept bounded coordinates and reject unknown fields", () => {
   const inspect = (action: unknown) =>
     inspectionFormats.inspect.safeParse({ result: { actions: [action] } }).success;

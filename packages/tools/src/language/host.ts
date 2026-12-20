@@ -22,7 +22,11 @@ const options: ts.CompilerOptions = {
   typeRoots: [],
 };
 
-export function languageHost(files: readonly LanguageFile[], signal: AbortSignal) {
+export function languageHost(
+  files: readonly LanguageFile[],
+  imports: ReadonlyMap<string, string>,
+  signal: AbortSignal,
+) {
   if (files.length > 256) throw new RangeError("Too many sources for language analysis.");
   const snapshots = new Map<string, string>();
   let bytes = 0;
@@ -36,9 +40,11 @@ export function languageHost(files: readonly LanguageFile[], signal: AbortSignal
     snapshots.set(name, text);
   }
   const read = (name: string) => (name === library ? standardLibrary : snapshots.get(name));
+  const paths = Object.fromEntries([...imports].map(([name, path]) => [name, [`${root}/${path}`]]));
+  const settings = { ...options, paths };
   const deadline = performance.now() + 5000;
   const host: ts.LanguageServiceHost = {
-    getCompilationSettings: () => options,
+    getCompilationSettings: () => settings,
     getCurrentDirectory: () => root,
     getDefaultLibFileName: () => library,
     getProjectVersion: () => "1",

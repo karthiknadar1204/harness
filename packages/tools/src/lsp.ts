@@ -66,12 +66,13 @@ function diagnostics(service: ts.LanguageService, file: ts.SourceFile, path: str
 
 export function languageQuery(
   files: readonly LanguageFile[],
+  imports: ReadonlyMap<string, string>,
   at: LanguageLocation,
   kind: "definitions" | "references" | "diagnostics",
   signal: AbortSignal,
 ): LanguageLocation[] {
   signal.throwIfAborted();
-  const scope = languageHost(files, signal);
+  const scope = languageHost(files, imports, signal);
   const target = scope.resolve(at.path);
   if (!scope.relative(target)) return [];
   const service = ts.createLanguageService(scope.host);
