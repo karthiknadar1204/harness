@@ -176,6 +176,29 @@ test("usage preserves exact dollars and unknown amounts, high costs fail before 
   ).toBeGreaterThan(limits.usd);
 });
 
+test("unchanged source reads with git status permit a final answer without another tool batch", async () => {
+  using project = pricingProject();
+  const { input, path, inspect } = project;
+  const git = Bun.spawnSync(["git", "init", "-q"], { cwd: input.workspace.root });
+  expect(git.success).toBe(true);
+  input.workspace.identity = workspaceIdentity(input.workspace.root);
+  const actions: Inspection[] = [{ tool: "read", path, start: 1, end: 3 }, { tool: "git-status" }];
+  const repeated = repeatedActions();
+  for (const action of actions) {
+    const entry = await inspect(action);
+    expect(repeated(action, entry.result)).toBe(false);
+    input.actions.push(entry);
+  }
+  const context = await buildContext(input);
+  const observations = await Promise.all(actions.map(inspect));
+  const fresh = observations.filter(({ action, result }) => !repeated(action, result));
+  expect(fresh).toHaveLength(0);
+  expect(inspectionOutcome(actions, fresh.length, context.reads.length > 0)).toBe("answer");
+  expect(inspectionOutcome(actions, 0, false)).toBe("stop");
+  expect(inspectionOutcome([{ tool: "git-status" }], 0, true)).toBe("stop");
+  expect(inspectionOutcome(actions, 1, true)).toBe("continue");
+});
+
 test("duplicate reads end inspection and allow a final answer only when there is evidence", () => {
   const read = { tool: "read", path: "src/money.js", start: 1, end: 100 } as const;
   const search = { tool: "search", path: ".", query: "receipt" } as const;

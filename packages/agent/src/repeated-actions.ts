@@ -68,5 +68,5 @@ export function inspectionOutcome(
   hasEvidence: boolean,
 ) {
   if (newActions > 0) return "continue";
-  return hasEvidence && batch.every((action) => action.tool === "read") ? "answer" : "stop";
+  return hasEvidence && batch.some((action) => action.tool === "read") ? "answer" : "stop";
 }
