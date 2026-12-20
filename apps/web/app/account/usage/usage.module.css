@@ -1,0 +1,379 @@
+.filters {
+  display: grid;
+  grid-template-columns:
+    repeat(2, minmax(10rem, 1fr)) minmax(0, 2fr) minmax(9rem, 1.15fr)
+    auto;
+  align-items: end;
+  gap: 0.85rem;
+}
+
+.filters label {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 540;
+}
+
+.filters select,
+.filters input {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 430;
+  height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 0.65rem;
+  background: white;
+  color: var(--ink);
+}
+
+.filters > div {
+  display: flex;
+  gap: 0.8rem;
+}
+
+.filters button {
+  min-height: 42px;
+  padding-block: 0.4rem;
+}
+
+.filters p {
+  grid-column: 1 / -1;
+}
+
+.overview {
+  border-radius: 14px;
+  background: var(--ink);
+  padding: clamp(1.15rem, 3vw, 2rem);
+  color: white;
+}
+
+.metrics,
+.tokens,
+.details {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 480;
+  overflow-wrap: anywhere;
+}
+
+.metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  color: #d3e5db;
+}
+
+.metrics dd,
+.tokens dd {
+  margin: 0.28rem 0 0;
+  line-height: 1.18;
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+  letter-spacing: -0.04em;
+}
+
+.metrics dd {
+  font-size: clamp(1.4rem, 3vw, 2.05rem);
+  color: white;
+}
+
+.metrics div:first-child dd {
+  color: var(--lime);
+}
+
+.details {
+  grid-template-columns: 1fr 1fr 1.5fr;
+  border-top: 1px solid #ffffff32;
+  padding-top: 1.2rem;
+  margin-top: 1.35rem;
+}
+
+.details span {
+  color: #d3e5db;
+  font-weight: 400;
+  display: block;
+}
+
+.details strong {
+  font-weight: 560;
+}
+
+.tokens {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 1rem;
+  color: var(--muted);
+}
+
+.tokens dd {
+  font-size: 1.35rem;
+  color: var(--ink);
+}
+
+.legend,
+.legend span {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.legend span {
+  gap: 0.4rem;
+}
+
+.legend span:before {
+  content: "";
+  display: block;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 2px;
+}
+
+.legend span:first-child:before,
+.bar span:last-child {
+  background: #247954;
+}
+
+.legend span:last-child:before,
+.bar span:first-child {
+  background: #dfaa51;
+}
+
+.chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: 1.6rem 0 0.95rem;
+  gap: 0.6rem 0.85rem;
+  color: var(--muted);
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 0.76rem;
+}
+
+.plot {
+  height: 160px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-around;
+  background: linear-gradient(to bottom, #e6eae3 1px, transparent 1px) top /
+    100% 25%;
+}
+
+.bar {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-width: 50px;
+}
+
+.bar:hover {
+  background: #14543d0c;
+}
+
+.axis,
+.dates {
+  display: flex;
+  justify-content: space-between;
+}
+
+.axis {
+  margin-block: -0.55rem;
+  flex-direction: column;
+  text-align: right;
+}
+
+.dates {
+  grid-column: 2;
+}
+
+.byDay summary {
+  color: var(--green);
+  font-size: 0.88rem;
+  font-weight: 540;
+  cursor: pointer;
+}
+
+.scroll {
+  overflow-x: auto;
+  margin-top: 1rem;
+  max-height: 30rem;
+}
+
+.scroll table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: right;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.scroll td span {
+  display: none;
+}
+
+.scroll td small {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.scroll :is(th, td) {
+  padding: 0.75rem 0.5rem;
+  border-bottom: 1px solid #e8ede5;
+}
+
+.scroll tr > :first-child {
+  padding-left: 0;
+  text-align: left;
+  font-weight: 510;
+  width: 28%;
+}
+
+.scroll tr > :last-child {
+  padding-right: 0;
+}
+
+.scroll tr:last-child td,
+.scroll tbody tr:last-child th {
+  border-bottom: 0;
+}
+
+.scroll thead th {
+  background: white;
+  color: var(--muted);
+  font-weight: 490;
+  position: sticky;
+  top: 0;
+}
+
+.requests {
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.requests li {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr) auto minmax(9rem, 20%);
+  border-top: 1px solid var(--line);
+  padding-block: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.requests li:last-child {
+  padding-bottom: 0;
+}
+
+.requests li > div:last-child {
+  text-align: right;
+}
+
+.requests strong {
+  font-size: 0.95rem;
+  font-weight: 560;
+  color: var(--ink);
+}
+
+.requests span {
+  margin-left: 0.6rem;
+}
+
+.requests code {
+  user-select: all;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 990px) {
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .scroll,
+  .scroll table,
+  .scroll tbody {
+    display: block;
+    text-align: left;
+  }
+
+  .scroll thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .scroll tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--line);
+    gap: 0.55rem;
+    padding-block: 0.9rem;
+  }
+
+  .scroll tbody tr:last-child {
+    padding-bottom: 0;
+  }
+
+  .scroll tbody :is(th, td) {
+    padding: 0;
+    border: none;
+  }
+
+  .scroll tr > :first-child,
+  .scroll tr > :last-child {
+    grid-column: 1/-1;
+    width: auto;
+  }
+
+  .scroll td span {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+}
+
+@media (max-width: 660px) {
+  .filters {
+    gap: 0.75rem;
+  }
+  .filters input,
+  .filters select {
+    padding-inline: 0.3rem;
+    font-size: 1rem;
+  }
+  .filters label:nth-child(3),
+  .filters label:nth-child(4) {
+    grid-column: 1 / -1;
+  }
+  .details {
+    grid-template-columns: 1fr;
+    gap: 0.65rem;
+  }
+  .requests li {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 0.65rem;
+  }
+  .requests li > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .tokens {
+    gap: 0.5rem;
+  }
+  .tokens dt {
+    font-size: 0.76rem;
+  }
+}

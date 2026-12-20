@@ -1,49 +1,25 @@
 "use client";
 
-import type { Account } from "@repo/contracts/account";
 import Link from "next/link";
-import { useEffect, useState, useTransition } from "react";
-import { authClient, currentAccount } from "../../lib/auth-client";
+import { type ReactNode, useState, useTransition } from "react";
+import { authClient } from "../../lib/auth-client";
+import { useIdentity } from "../../lib/use-identity";
+import { AccountFrame } from "../account/_components/account-frame";
 import { DeviceForm } from "../device/device-form";
 import styles from "./account.module.css";
 
 type Destination =
   | { kind: "login"; failed: boolean }
-  | { kind: "device"; initialCode: string; failed: boolean };
-
-type Identity =
-  | { kind: "loading" }
-  | { kind: "unavailable" }
-  | { kind: "ready"; account: Account | null };
-
-function useIdentity() {
-  const [identity, setIdentity] = useState<Identity>({ kind: "loading" });
-
-  useEffect(() => {
-    let request: AbortController;
-    async function refresh() {
-      request?.abort();
-      const controller = new AbortController();
-      request = controller;
-      try {
-        const account = await currentAccount(controller.signal);
-        if (!controller.signal.aborted) setIdentity({ kind: "ready", account });
-      } catch {
-        if (!controller.signal.aborted) setIdentity({ kind: "unavailable" });
-      }
-    }
-    void refresh();
-    window.addEventListener("focus", refresh);
-    return () => {
-      request.abort();
-      window.removeEventListener("focus", refresh);
+  | { kind: "device"; initialCode: string; failed: boolean }
+  | {
+      kind: "account";
+      section: "usage" | "devices";
+      children: ReactNode;
+      failed: boolean;
     };
-  }, []);
-
-  return identity;
-}
 
 function signInTarget(destination: Destination) {
+  if (destination.kind === "account") return `/account/${destination.section}`;
   if (destination.kind === "login") return "/login";
   if (!destination.initialCode) return "/device";
   return `/device?user_code=${destination.initialCode}`;
@@ -104,6 +80,20 @@ export function AccountPanel(destination: Destination) {
 
   const { account } = identity;
   const isDevice = destination.kind === "device";
+  if (account && destination.kind === "account") {
+    return (
+      <AccountFrame
+        key={account.id}
+        section={destination.section}
+        email={account.email}
+        busy={busy}
+        signOut={signOut}
+      >
+        {error && <p role="alert">{error}</p>}
+        {destination.children}
+      </AccountFrame>
+    );
+  }
   return (
     <section className={styles.panel}>
       <p className="eyebrow">{isDevice ? "Harness CLI" : "Harness account"}</p>
@@ -113,7 +103,7 @@ export function AccountPanel(destination: Destination) {
           <p>
             {isDevice
               ? "Sign in to review the code from your terminal. You’ll confirm the device separately."
-              : "Use your GitHub account to sign in and manage your terminal connection."}
+              : "Sign in with GitHub to view your usage and manage connected devices."}
           </p>
           <button onClick={signIn} disabled={busy}>
             {busy ? "Connecting…" : "Continue with GitHub"}
@@ -141,6 +131,9 @@ export function AccountPanel(destination: Destination) {
               </p>
               <Link className="button" href="/device">
                 Verify a device
+              </Link>
+              <Link className="button secondary" href="/account/usage">
+                View account usage
               </Link>
             </>
           )}

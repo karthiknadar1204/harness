@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AccountLink } from "./_components/account-link";
 import styles from "./page.module.css";
 
 export default function Home() {
@@ -15,9 +16,7 @@ export default function Home() {
           <Link className="button" href="/device">
             Verify a device <span aria-hidden="true">→</span>
           </Link>
-          <Link className="button secondary" href="/login">
-            Sign in
-          </Link>
+          <AccountLink />
         </div>
       </section>
       <section className={styles.terminal} aria-label="Run from source">

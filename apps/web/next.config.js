@@ -23,6 +23,14 @@ const nextConfig = {
         destination: `${api.origin}/v1/generations/:path*`,
       },
       { source: "/v1/usage", destination: `${api.origin}/v1/usage` },
+      {
+        source: "/v1/usage/report",
+        destination: `${api.origin}/v1/usage/report`,
+      },
+      {
+        source: "/v1/devices/:path*",
+        destination: `${api.origin}/v1/devices/:path*`,
+      },
       { source: "/v1/models", destination: `${api.origin}/v1/models` },
       {
         source: "/v1/model-preferences",
