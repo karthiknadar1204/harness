@@ -12,6 +12,7 @@ export {
 } from "./evidence.ts";
 export { type CheckResult, executeCheck } from "./exec.ts";
 export { type PendingTool, startTool, type ToolResult } from "./executor.ts";
+export { hookGrants, hookList, prepareHook } from "./hooks.ts";
 export { type Inspection, inspectionSchema, inspectWorkspace, rangeSchema } from "./inspection.ts";
 export { projectDiagnostics } from "./navigation.ts";
 export { preparePatch, validateEdits } from "./patch.ts";
