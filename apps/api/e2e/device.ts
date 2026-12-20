@@ -12,7 +12,12 @@ export async function confirm(page: Page, terminal: Terminal, action: "Approve" 
     if (prefilled) expect(await input.inputValue()).toBe(code);
     else await input.fill(code.toLowerCase());
     await page.getByRole("button", { name: "Review code" }).click();
-    await page.getByText(code, { exact: true }).waitFor();
+    const review = page.getByRole("heading", { name: "Confirm your device" });
+    const alert = page.locator("#device-error");
+    await review.or(alert).first().waitFor();
+    if (await alert.isVisible())
+      throw new Error(`Device review failed. ${await alert.innerText()}`);
+    expect(await page.locator("code").allTextContents()).toContain(code);
     await page.getByRole("button", { name: action }).click();
     const approved = action === "Approve";
     await page

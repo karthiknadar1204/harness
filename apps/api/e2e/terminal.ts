@@ -1,12 +1,24 @@
 import { Database } from "bun:sqlite";
+import { expect } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { commandEventsSchema } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
 
 const executable = resolve(import.meta.dir, "../../cli/dist/harness");
 
 export type Terminal = Awaited<ReturnType<typeof createTerminal>>;
+
+export function events({ exit, stdout }: Awaited<ReturnType<Terminal["execProject"]>>) {
+  const lines = stdout
+    .trimEnd()
+    .split("\n")
+    .map((line): unknown => JSON.parse(line));
+  const [, output, finish] = commandEventsSchema.parse(lines);
+  expect(exit).toBe(finish.exitCode);
+  return { output, outcome: finish.outcome };
+}
 
 export async function createTerminal(origin: string) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "harness-login-")));
@@ -47,21 +59,23 @@ export async function createTerminal(origin: string) {
     return collect(run(args, service, input));
   }
 
-  function interact(actions: ({ send: string } | { expect: string })[]) {
+  type Step = { send: string } | { expect: string };
+
+  function interactive(args: string[], steps: Step[]) {
     const driver = resolve(import.meta.dir, "../../cli/test/terminal/pty-driver.py");
     return collect(
       launch(
-        ["python3", "-I", "-X", "utf8", driver, executable, "--account"],
+        ["python3", "-I", "-X", "utf8", driver, executable, "--account", ...args],
         origin,
-        JSON.stringify([
-          { expect: "Trust this directory" },
-          { send: "yes\r" },
-          { expect: "/help" },
-          ...actions,
-          { send: "/exit\r" },
-          { expect: "Goodbye." },
-        ]),
+        JSON.stringify([{ expect: "Trust this directory" }, { send: "yes\r" }, ...steps]),
       ),
+    );
+  }
+
+  function interact(actions: Step[]) {
+    return interactive(
+      [],
+      [{ expect: "/help" }, ...actions, { send: "/exit\r" }, { expect: "Goodbye." }],
     );
   }
 
@@ -145,6 +159,7 @@ export async function createTerminal(origin: string) {
   return {
     capture,
     interact,
+    interactive,
     project,
     exec,
     execProject,

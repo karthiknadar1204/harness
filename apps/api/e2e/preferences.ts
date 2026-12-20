@@ -1,6 +1,5 @@
 import { expect } from "bun:test";
 import type { AccountDatabase } from "@repo/account-db";
-import { commandEventsSchema } from "@repo/contracts/events";
 import { modelIdSchema, selectionReceiptSchema } from "@repo/contracts/models";
 import {
   currentPreferenceSchema,
@@ -12,7 +11,7 @@ import { Hono } from "hono";
 import type { Page } from "playwright";
 import { z } from "zod";
 import { confirm } from "./device.ts";
-import type { Terminal } from "./terminal.ts";
+import { events, type Terminal } from "./terminal.ts";
 
 export const firstModel = modelIdSchema.parse("anthropic/claude-sonnet-4.6");
 export const secondModel = modelIdSchema.parse("google/gemini-2.5-flash");
@@ -97,29 +96,12 @@ async function interruptChange(scenario: Scenario) {
   }
 }
 
-function events({ exit, stdout }: Awaited<ReturnType<Terminal["execProject"]>>) {
-  const lines = stdout
-    .trimEnd()
-    .split("\n")
-    .map((line): unknown => JSON.parse(line));
-  const [, output, finish] = commandEventsSchema.parse(lines);
-  expect(exit).toBe(finish.exitCode);
-  return { output, outcome: finish.outcome };
-}
-
 async function projectStatus(terminal: Terminal, scope: "account" | "local", key: string) {
   const { output, outcome } = events(await terminal.execProject(scope, key, "/status"));
   expect(outcome).toBe("success");
   if (output.type !== "status") throw new Error("Expected project status.");
   expect(key).toBe(output.requestId);
   return output;
-}
-
-async function history(terminal: Terminal, scope: "account" | "local", input: string) {
-  const { output, outcome } = events(await terminal.execProject(scope, crypto.randomUUID(), input));
-  expect(outcome).toBe("success");
-  if (output.type !== "message") throw new Error("Expected a history result.");
-  return output.text;
 }
 
 async function checkProject(terminal: Terminal, key: string) {
@@ -163,19 +145,12 @@ async function checkIsolation(
 ) {
   const key = crypto.randomUUID();
   const owner = await checkProject(terminal, key);
-  expect(await history(terminal, "account", "/search Inspect")).toContain("Inspect project");
   expect((await terminal.exec("logout", terminal.origin)).exit).toBe(0);
   const blocked = await terminal.execProject("account", key, "/status");
   expect(blocked.exit).toBe(1);
   expect(blocked.stdout).toBe("");
   expect(blocked.stderr).toContain("Not signed in");
   expect((await terminal.getPreference()).exit).toBe(1);
-  const hidden = await terminal.execProject("account", crypto.randomUUID(), "/history");
-  expect(hidden.exit).toBe(1);
-  expect(hidden.stdout).toBe("");
-  expect(hidden.stderr).toContain("Not signed in");
-  expect(await history(terminal, "local", "/sessions")).not.toContain(owner.conversationId);
-  expect(await history(terminal, "local", "/search Inspect")).not.toContain("Inspect project");
   await whileSignedOut();
   await confirm(otherPage, terminal, "Approve");
   expect((await terminal.exec("whoami", terminal.origin)).stdout).toContain("other@example.com");
@@ -187,10 +162,6 @@ async function checkIsolation(
     model: { id: firstModel, source: "default" },
   });
   expect(other.conversationId).not.toBe(owner.conversationId);
-  const sessions = await history(terminal, "account", "/sessions");
-  expect(sessions).toContain(other.conversationId);
-  expect(sessions).not.toContain(owner.conversationId);
-  expect(await history(terminal, "account", "/search Inspect")).not.toContain("Inspect project");
   const denied = await otherPage.request.get(`/api/operations/${original.operationId}`);
   expect(denied.status()).toBe(404);
   const separate = await save(terminal, firstModel, original.requestId);
@@ -204,7 +175,6 @@ async function checkIsolation(
   expect(migrated.rows).toEqual([]);
   expect(terminal.preferenceStatus(userId, response.key)).toBe("claimed");
   expect((await terminal.exec("logout", terminal.origin)).exit).toBe(0);
-  return { owner: owner.conversationId, other: other.conversationId };
 }
 
 async function checkSelection(terminal: Terminal) {
@@ -266,13 +236,8 @@ export async function checkPreferences(scenario: Scenario) {
     replayed: true,
     revision: 2,
   });
-  const conversations = await checkIsolation(scenario, left);
+  await checkIsolation(scenario, left);
   await confirm(page, terminal, "Approve");
-  const restored = await history(terminal, "account", "/sessions");
-  expect(restored).toContain(conversations.owner);
-  expect(restored).not.toContain(conversations.other);
-  expect(await history(terminal, "account", "/history")).toContain("Inspect project");
-  expect(await history(terminal, "account", "/search Inspect")).toContain("Inspect project");
   const latest = { modelId: secondModel, revision: 2 };
   expect(await save(terminal, secondModel, response.key)).toEqual({
     ...latest,
