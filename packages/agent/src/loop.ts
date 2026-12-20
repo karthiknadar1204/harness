@@ -207,6 +207,9 @@ async function inspectTurn(
   if (testing && !target)
     return stop(key, "stale", "Select a current approved lesson and enable memory in Code mode.");
   if (target) question = { prompt: target.prompt };
+  const { skill } = question;
+  const skillChanged = () =>
+    skill !== undefined && selectSkill(workspace, skill.name)?.version !== skill.version;
   const retrieval = await input.retrieval.map(cwd, question.prompt, signal);
   const historyForStep = prepareHistory({
     db,
@@ -284,11 +287,7 @@ async function inspectTurn(
       return stop(key, "stale", "evidence changed");
     if (lessons.length && fingerprint(lessons) !== fingerprint(recallForStep()))
       return stop(key, "stale", "project lessons changed");
-    if (
-      question.skill &&
-      selectSkill(workspace, question.skill.name)?.version !== question.skill.version
-    )
-      return stop(key, "stale", "selected skill changed");
+    if (skillChanged()) return stop(key, "stale", "selected skill changed");
     const cost = reserveCost(selection?.model ?? null, report.estimated, outputTokens);
     if (!(budget.spent + cost <= limits.usd)) return stop(key, "limit", "cost limit");
     budget.steps++;
@@ -340,6 +339,7 @@ async function inspectTurn(
       if (calls.length !== position) return stop(key, "uncertain", "incomplete response");
       if (retrieval.version !== projectVersion(workspace))
         return stop(key, "stale", "checkout changed");
+      if (skillChanged()) return stop(key, "stale", "selected skill changed");
       let decision: ReturnType<typeof parseResponse>;
       try {
         decision = format ? parseManagedResponse(raw, mode, format) : parseResponse(raw, mode);
