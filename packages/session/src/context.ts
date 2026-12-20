@@ -4,6 +4,7 @@ import { fingerprint, retryWindowMs } from "@repo/contracts/operations";
 import { z } from "zod";
 import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
+import { requestErased } from "./erased.ts";
 import { claimTurn, type TurnInput } from "./generations.ts";
 import { type Attempt, finishAttempt, markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
@@ -28,7 +29,7 @@ const stepSchema = z.strictObject({
 });
 export type ContextStep = z.infer<typeof stepSchema>;
 type Saved = { result: string | null; result_digest: string | null };
-function parseResult(row: Saved) {
+export function parseResult(row: Saved) {
   if (!row.result) return null;
   const parsed = resultSchema.parse(JSON.parse(row.result));
   if (fingerprint(parsed) !== row.result_digest) throw new Error("Context receipt changed.");
@@ -64,6 +65,7 @@ export function beginContext(db: Database, input: TurnInput & { cwd: string }) {
         return { kind: "conflict" } as const;
       return { kind: "replay", result } as const;
     }
+    if (requestErased(db, key)) return { kind: "expired" } as const;
     if (
       db
         .query(

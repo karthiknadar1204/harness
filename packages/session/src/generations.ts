@@ -11,6 +11,7 @@ import {
 } from "@repo/contracts/operations";
 import { activeCommandState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
+import { requestErased } from "./erased.ts";
 import { recordSelection } from "./model-events.ts";
 import { insert, reserveStep } from "./operations.ts";
 import { type Attempt, markExpired, startAttempt, startStep } from "./recover.ts";
@@ -111,6 +112,8 @@ export function beginGeneration(db: Database, input: GenerationInput) {
       if (Date.now() - prior.created >= retryWindowMs) return { kind: "expired" } as const;
       return { kind: "replay", callId } as const;
     }
+    if (requestErased(db, key) || (callId !== key && requestErased(db, callId)))
+      return { kind: "expired" } as const;
     if (
       db
         .query(

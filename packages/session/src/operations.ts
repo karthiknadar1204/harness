@@ -15,6 +15,7 @@ import {
 } from "@repo/contracts/operations";
 import { preferenceIntentSchema, preferenceReceiptSchema } from "@repo/contracts/preferences";
 import { type AccountScope, requireScope } from "./db.ts";
+import { requestErased } from "./erased.ts";
 import { appendState } from "./events.ts";
 import { planTurn, readTurnModel, recordSelection, type TurnModels } from "./model-events.ts";
 import { type Attempt, markExpired } from "./recover.ts";
@@ -166,6 +167,7 @@ export function submitTurn(
       if (!turn) throw new Error("Missing journal turn.");
       return { ...match, ...turn, selection: readTurnModel(db, turn.turnId) };
     }
+    if (requestErased(db, request.key)) return { kind: "expired" };
 
     const conversationId = intent.conversationId ?? randomUUID();
     if (!intent.conversationId) {

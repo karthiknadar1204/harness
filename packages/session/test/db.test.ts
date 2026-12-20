@@ -54,7 +54,7 @@ test("a private journal persists on disk and reopening preserves existing data",
     expect(db.query("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
     expect(db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     expect(db.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 5000 });
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
   } finally {
     db.close();
   }

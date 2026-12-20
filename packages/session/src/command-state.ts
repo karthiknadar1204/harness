@@ -14,3 +14,20 @@ export function activeCommandState(db: Database) {
   if (fingerprint(state) !== digest) throw new Error("The saved command state has changed.");
   return commandStateSchema.parse(state);
 }
+
+export function writeActiveState(db: Database, state: CommandState) {
+  if (!db.inTransaction) throw new Error("Conversation switch requires a transaction.");
+  const values = [state.conversationId, state.mode, state.modelId, fingerprint(state)];
+  db.run(
+    `INSERT INTO command_state (id,conversation_id,mode,model_id,digest) VALUES (1,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET conversation_id=excluded.conversation_id, mode=excluded.mode,
+      model_id=excluded.model_id, digest=excluded.digest`,
+    values,
+  );
+  db.run(
+    `INSERT INTO conversation_states (conversation_id,mode,model_id,digest) VALUES (?,?,?,?)
+    ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,
+      model_id=excluded.model_id, digest=excluded.digest`,
+    values,
+  );
+}

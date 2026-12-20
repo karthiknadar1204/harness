@@ -16,9 +16,10 @@ import {
 } from "@repo/contracts/operations";
 import { pendingRun } from "./artifacts.ts";
 import { readEdit } from "./checkpoints.ts";
-import { activeCommandState } from "./command-state.ts";
+import { activeCommandState, writeActiveState } from "./command-state.ts";
 import { requireScope } from "./db.ts";
 import type { ToolDecision } from "./decisions.ts";
+import { requestErased } from "./erased.ts";
 import { immediate } from "./transaction.ts";
 
 type Request = {
@@ -51,14 +52,7 @@ function saveState(db: Database, previous: CommandState | null, state: CommandSt
       );
     db.run("INSERT INTO conversations (id,created_at) VALUES (?,?)", [state.conversationId, now]);
   } else if (previous.mode === state.mode && previous.modelId === state.modelId) return;
-  db.run(
-    `
-    INSERT INTO command_state (id,conversation_id,mode,model_id,digest) VALUES (1,?,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET conversation_id=excluded.conversation_id, mode=excluded.mode,
-      model_id=excluded.model_id, digest=excluded.digest
-  `,
-    [state.conversationId, state.mode, state.modelId, fingerprint(state)],
-  );
+  writeActiveState(db, state);
 }
 
 export function readCommandState(db: Database) {
@@ -72,19 +66,19 @@ export function readCommandState(db: Database) {
   });
 }
 
-function readInput(row: SavedInput) {
+export function readInput(row: SavedInput) {
   if (fingerprint(row.input) !== row.fingerprint)
     throw new Error("The saved command input has changed.");
   return commandInputSchema.parse(row.input);
 }
 
-function validatedEvents(key: OperationKey, value: unknown) {
+export function validatedEvents(key: OperationKey, value: unknown) {
   const events = commandEventsSchema.parse(value);
   if (events[0].requestId !== key) throw new Error("Command events belong to another request.");
   return events;
 }
 
-function savedState({ checkpoint, events, digest }: SavedResult) {
+export function savedState({ checkpoint, events, digest }: SavedResult) {
   if (fingerprint({ checkpoint, events }) !== digest)
     throw new Error("The saved command result has changed.");
   return commandStateSchema.parse(JSON.parse(checkpoint));
@@ -140,6 +134,7 @@ export function commitCommand(db: Database, request: Request): Result {
       return { kind: "conflict" };
     const prior = existing(db, key, input);
     if (prior) return prior;
+    if (requestErased(db, key)) return { kind: "expired" };
     const previous = activeCommandState(db);
     const current = previous ? { ...previous } : initialState();
     const result =

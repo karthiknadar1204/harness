@@ -139,7 +139,7 @@ test("a v6 conversation upgrades with durable per-file checkpoints and no cross-
   commitCommand(old, code);
   const state = readCommandState(old);
   old.exec(
-    "DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE edit_results; DROP TABLE edit_actions; PRAGMA user_version=6",
+    "DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE edit_results; DROP TABLE edit_actions; PRAGMA user_version=6",
   );
   old.close();
   const db = await openJournal(settings);
@@ -236,7 +236,7 @@ test("v7 approvals and applied receipts survive migration, and a skipped undo ca
   const state = readCommandState(old);
   const { conversationId } = state;
   old.exec(
-    "DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE tool_decisions; ALTER TABLE edit_results DROP COLUMN outcome; PRAGMA user_version=7",
+    "DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE tool_decisions; ALTER TABLE edit_results DROP COLUMN outcome; PRAGMA user_version=7",
   );
   old.exec(decisions);
   const approval = {
@@ -642,7 +642,9 @@ test("v8 upgrades retain approved edits and keep subsequent verification reports
   commitEditFile(old, state, action, "first.ts", () =>
     writeFileSync(join(settings.root, "first.ts"), "first.ts"),
   );
-  old.exec("DROP TABLE verification_reports; DROP TABLE process_runs; PRAGMA user_version=8");
+  old.exec(
+    "DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; DROP TABLE verification_reports; DROP TABLE process_runs; PRAGMA user_version=8",
+  );
   old.close();
   using db = await openJournal(settings);
   expect(readCommandState(db)).toEqual(state);
