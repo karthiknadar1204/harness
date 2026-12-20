@@ -2,11 +2,96 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildContext, type ContextInput } from "@repo/context";
 import { bundledCatalogue } from "@repo/models/catalogue";
-import { inspectWorkspace } from "@repo/tools";
+import { type Inspection, inspectWorkspace, validateEdits } from "@repo/tools";
 import { workspaceIdentity } from "@repo/workspace";
 import { limits, reserveCost, totalUsage } from "../src/limits.ts";
-import { inspectionOutcome, reopenMissing, repeatedActions } from "../src/repeated-actions.ts";
+import {
+  inspectionLimit,
+  inspectionOutcome,
+  reopenMissing,
+  repeatedActions,
+} from "../src/repeated-actions.ts";
+
+function pricingProject() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-rates-")));
+  const path = "pricing.ts";
+  const lines = Array.from({ length: 160 }, (_, i) => `export const shippingRate${i} = ${i};`);
+  writeFileSync(join(root, path), lines.join("\n"));
+  const input: ContextInput = {
+    workspace: { root, identity: workspaceIdentity(root), protectedRoots: [] },
+    cwd: root,
+    mode: "code",
+    prompt: "Update the shipping rate.",
+    history: [],
+    plan: null,
+    actions: [],
+    contextWindow: 10000,
+    outputTokens: limits.outputTokens,
+    signal: AbortSignal.timeout(5000),
+  };
+  async function inspect(action: Inspection) {
+    return { action, result: await inspectWorkspace(input.workspace, action, input.signal) };
+  }
+  return {
+    input,
+    path,
+    inspect,
+    async inspectRates() {
+      input.actions.push(
+        await inspect({ tool: "read", path, start: 1, end: lines.length }),
+        await inspect({ tool: "list", path: "." }),
+      );
+    },
+    [Symbol.dispose]() {
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a final request requires evidence that survived the context budget", async () => {
+  using project = pricingProject();
+  const { input } = project;
+  await project.inspectRates();
+  for (const [mode, format] of [
+    ["ask", "answer"],
+    ["plan", "plan"],
+    ["code", "code"],
+  ] as const) {
+    const { evidence } = await buildContext({ ...input, mode, format });
+    expect(evidence).toHaveLength(0);
+    expect(inspectionLimit(true, input.actions, evidence)?.code).toBe("context_limit");
+    expect(inspectionLimit(false, input.actions, evidence)).toBeNull();
+    expect(inspectionLimit(true, input.actions.slice(1), evidence)?.code).toBe("limit");
+    const larger = await buildContext({ ...input, mode, format, contextWindow: limits.window });
+    expect(inspectionLimit(true, input.actions, larger.evidence)).toBeNull();
+  }
+});
+
+test("a search never consumes the read needed to edit a shortened range", async () => {
+  using project = pricingProject();
+  const { input, path, inspect } = project;
+  await project.inspectRates();
+  const context = await buildContext({ ...input, format: "code-or-inspect" });
+  expect(context.reads).toHaveLength(0);
+  const repeated = repeatedActions();
+  for (const { action, result } of input.actions) repeated(action, result);
+  const search = await inspect({ tool: "search", path, query: "shippingRate0 =" });
+  const read = await inspect({ tool: "read", path, start: 1, end: 1 });
+  expect(search.result.files).toEqual(read.result.files);
+  expect(repeated(read.action, read.result)).toBe(true);
+  const reopen = reopenMissing();
+  expect(reopen(search.action, search.result, context.evidence, [])).toBe(true);
+  expect(reopen(read.action, read.result, context.reads, [read])).toBe(false);
+  expect(reopen(read.action, read.result, context.reads, [search])).toBe(true);
+  expect(reopen(read.action, read.result, context.reads, [])).toBe(false);
+  input.actions.push(search, read);
+  const next = await buildContext({ ...input, format: "code" });
+  const edits = [{ path, before: "shippingRate0 = 0", after: "shippingRate0 = 5" }];
+  expect(() => validateEdits(input.workspace, edits, context.reads)).toThrow();
+  expect(() => validateEdits(input.workspace, edits, next.reads)).not.toThrow();
+});
 
 test("a repeated literal search stops within the step budget unless the evidence changed", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-repeat-")));
@@ -44,9 +129,9 @@ test("reads repeat only ranges returned for the same file version", async () => 
     const reopen = reopenMissing();
     const action = { tool: "read", path: "money.js", start: 1, end: 3 } as const;
     const result = await inspectWorkspace(workspace, action, signal);
-    expect(reopen(action, result, result.files)).toBe(false);
-    expect(reopen(action, result, [])).toBe(true);
-    expect(reopen(action, result, [])).toBe(false);
+    expect(reopen(action, result, result.files, [])).toBe(false);
+    expect(reopen(action, result, [], [])).toBe(true);
+    expect(reopen(action, result, [], [])).toBe(false);
     writeFileSync(join(root, "cart.js"), source);
     const search = { tool: "search", path: ".", query: "cents" } as const;
     expect(repeated(search, await inspectWorkspace(workspace, search, signal))).toBe(false);

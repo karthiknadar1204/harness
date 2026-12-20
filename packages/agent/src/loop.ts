@@ -29,7 +29,12 @@ import { ProjectChanged, projectVersion } from "@repo/workspace";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
-import { inspectionOutcome, reopenMissing, repeatedActions } from "./repeated-actions.ts";
+import {
+  inspectionLimit,
+  inspectionOutcome,
+  reopenMissing,
+  repeatedActions,
+} from "./repeated-actions.ts";
 import { ConversationChanged, type RunOptions, streamCall } from "./run.ts";
 
 type Options = RunOptions & {
@@ -180,12 +185,13 @@ async function inspectTurn(
         entry.files.every((file) => verifyEvidence(workspace, file)),
     );
     const plan = history.findLast((entry) => entry.approved)?.assistant ?? null;
+    const final = answerOnly || budget.steps + 1 === limits.steps;
     const format =
       provider.kind === "managed"
         ? responseFormat(
             mode,
             actions.some((entry) => entry.result.files.length > 0),
-            answerOnly || budget.steps + 1 === limits.steps,
+            final,
           )
         : null;
     const overhead = format ? inspectionOverhead(format) : 0;
@@ -214,6 +220,8 @@ async function inspectTurn(
       signal,
     });
     correction = undefined;
+    const blocked = inspectionLimit(final, actions, files);
+    if (blocked) return stop(key, blocked.code, blocked.reason);
     if (!files.every((file) => verifyEvidence(workspace, file)))
       return stop(key, "stale", "evidence changed");
     const cost = reserveCost(selection?.model ?? null, report.estimated, outputTokens);
@@ -319,8 +327,7 @@ async function inspectTurn(
         batch.push({ action, result });
         if (repeated(action, result)) {
           const current = action.tool === "read" ? reads : files;
-          const pending = actions.slice(before).flatMap((entry) => entry.result.files);
-          if (!reopen(action, result, [...current, ...pending])) continue;
+          if (!reopen(action, result, current, actions.slice(before))) continue;
         }
 
         actions.push({ action, result });

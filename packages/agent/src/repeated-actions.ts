@@ -1,3 +1,4 @@
+import type { ContextInput } from "@repo/context";
 import { fingerprint } from "@repo/contracts/operations";
 import type { Evidence, Inspection, InspectionResult } from "@repo/tools";
 
@@ -28,14 +29,37 @@ export function repeatedActions() {
 
 export function reopenMissing() {
   const reopened = new Set<string>();
-  return (action: Inspection, result: InspectionResult, current: readonly Evidence[]) => {
+  return (
+    action: Inspection,
+    result: InspectionResult,
+    current: readonly Evidence[],
+    pending: ContextInput["actions"],
+  ) => {
     if (action.tool !== "read" && action.tool !== "search") return false;
-    if (result.files.every((file) => current.some((prior) => covers(prior, file)))) return false;
-    const key = fingerprint(result.files);
+    const available = pending
+      .filter((entry) => action.tool !== "read" || entry.action.tool === "read")
+      .flatMap((entry) => entry.result.files)
+      .concat(current);
+    if (result.files.every((file) => available.some((prior) => covers(prior, file)))) return false;
+    const key = fingerprint({ tool: action.tool, files: result.files });
     if (reopened.has(key)) return false;
     reopened.add(key);
     return true;
   };
+}
+
+export function inspectionLimit(
+  final: boolean,
+  actions: ContextInput["actions"],
+  evidence: readonly Evidence[],
+) {
+  if (!final || evidence.length) return null;
+  if (actions.some((entry) => entry.result.files.length))
+    return {
+      code: "context_limit",
+      reason: "No verified ranges fit the final request. Narrow the task or choose a larger model.",
+    } as const;
+  return { code: "limit", reason: "step limit" } as const;
 }
 
 export function inspectionOutcome(
