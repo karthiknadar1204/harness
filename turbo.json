@@ -31,7 +31,13 @@
     },
     "@repo/cli#check-types": {
       "dependsOn": ["^check-types"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/release/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/release/**",
+        "$TURBO_ROOT$/tests/e2e/**",
+        "$TURBO_ROOT$/apps/api/e2e/**",
+        "$TURBO_ROOT$/evals/**"
+      ]
     },
     "@repo/context#check-types": {
       "dependsOn": [
