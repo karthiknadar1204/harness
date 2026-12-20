@@ -30,7 +30,7 @@ export function createApp({
   app.get("/ready", async (c) => {
     try {
       await db.$client.query(
-        "SELECT 1 FROM device_code, operations, operation_attempts, model_preferences, generations, generation_charges LIMIT 0",
+        "SELECT generations.activity, generation_charges.reconciled FROM device_code, operations, operation_attempts, model_preferences, generations, generation_charges LIMIT 0",
       );
       return c.json({ status: "ready" });
     } catch {

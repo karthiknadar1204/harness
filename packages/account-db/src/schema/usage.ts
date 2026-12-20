@@ -1,7 +1,9 @@
 import type { GenerationRequest, Usage } from "@repo/contracts/generations";
 import type { Model } from "@repo/contracts/models";
+import type { UsagePurpose } from "@repo/contracts/usage";
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   foreignKey,
   index,
@@ -25,6 +27,7 @@ export const generations = pgTable(
       .references(() => operations.id, { onDelete: "cascade" }),
     modelId: varchar("model_id", { length: 256 }).$type<GenerationRequest["modelId"]>().notNull(),
     purpose: varchar("purpose", { length: 16 }).$type<GenerationRequest["purpose"]>().notNull(),
+    activity: varchar("activity", { length: 16 }).$type<UsagePurpose>().notNull(),
     mode: varchar("mode", { length: 16 }).$type<GenerationRequest["mode"]>().notNull(),
     maxOutputTokens: integer("max_output_tokens").notNull(),
     pricing: jsonb("pricing").$type<Model["pricing"]>().notNull(),
@@ -43,6 +46,10 @@ export const generations = pgTable(
       sql`${t.reservedUsd} > 0 AND ${t.chargedUsd} >= 0 AND ${t.currency} = 'USD'`,
     ),
     check("generations_purpose_valid", sql`${t.purpose} IN ('answer','context','plan')`),
+    check(
+      "generations_activity_valid",
+      sql`${t.activity} IN ('coding','plan','summary','learning','delegation')`,
+    ),
     check("generations_mode_valid", sql`${t.mode} IN ('ask','plan','code')`),
     check("generations_output_valid", sql`${t.maxOutputTokens} > 0`),
   ],
@@ -60,6 +67,7 @@ export const generationCharges = pgTable(
     provider: varchar("provider", { length: 256 }).notNull(),
     usage: jsonb("usage").$type<Usage>().notNull(),
     amountUsd: numeric("amount_usd").notNull(),
+    reconciled: boolean("reconciled").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

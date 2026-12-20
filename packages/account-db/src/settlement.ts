@@ -114,14 +114,14 @@ function billableUsage(row: BillingRecord, usage: Usage, total: string): Usage {
 async function applyCharge(
   tx: Transaction,
   row: BillingRecord,
-  { source, chargeId, provider, usage }: Charge,
+  { source, chargeId, provider, usage, reconciled }: Charge & { reconciled: boolean },
 ) {
   const { operationId, attempt } = row;
   const amountUsd = usage.costUsd;
   if (amountUsd === null) throw new Error("Cannot settle an unconfirmed amount.");
   const saved = await tx
     .insert(charges)
-    .values({ operationId, attempt, source, chargeId, provider, usage, amountUsd })
+    .values({ operationId, attempt, source, chargeId, provider, usage, amountUsd, reconciled })
     .onConflictDoNothing();
   if (!saved.rowCount) {
     const [match] = await tx
@@ -161,7 +161,7 @@ export async function settleCharge(db: AccountDatabase, input: z.infer<typeof ch
     if (!(await lockOwner(tx, receipt.userId))) return "not-found";
     const [row] = await billingDetails(tx).where(generationFilter(receipt)).for("update");
     if (!row) return "not-found";
-    return applyCharge(tx, row, receipt);
+    return applyCharge(tx, row, { ...receipt, reconciled: true });
   });
 }
 
@@ -196,6 +196,7 @@ export async function finishGeneration(
       .where(eq(generations.operationId, current.operationId));
     if (usage && cost !== null && (generationId || confirmedFree)) {
       const charge = await applyCharge(tx, current, {
+        reconciled: false,
         source: generationId ? "gateway" : "preflight",
         chargeId: generationId ?? lease.id,
         provider,

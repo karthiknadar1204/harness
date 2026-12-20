@@ -2,6 +2,7 @@ import type { OperationKey, OperationKind } from "@repo/contracts/operations";
 import { sql } from "drizzle-orm";
 import {
   check,
+  index,
   integer,
   pgEnum,
   pgTable,
@@ -41,6 +42,7 @@ export const operations = pgTable(
   },
   (t) => [
     uniqueIndex("operations_user_kind_key_idx").on(t.userId, t.kind, t.key),
+    index("operations_usage_idx").on(t.userId, t.kind, t.createdAt),
     check("operations_attempt_valid", sql`${t.attempt} >= 0`),
     check(
       "operations_finished_valid",

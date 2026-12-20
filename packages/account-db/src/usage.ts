@@ -5,6 +5,7 @@ import {
   usageSchema,
 } from "@repo/contracts/generations";
 import { pricingSchema } from "@repo/contracts/models";
+import { usagePurpose } from "@repo/contracts/usage";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { type Attempt, startAttempt, type Transaction } from "./attempts.ts";
@@ -23,7 +24,7 @@ const reservationSchema = z.strictObject({
   pricing: pricingSchema,
   provider: generationStatusSchema.shape.provider,
   reservedUsd: dollars.refine((value) => /[1-9]/.test(value)),
-  dailyLimitUsd: dollars,
+  dailyLimitUsd: dollars.optional(),
   requestsPerMinute: z.int().positive(),
   leaseMs: z.int().positive(),
 });
@@ -80,7 +81,10 @@ async function admission(tx: Transaction, input: Reservation) {
   const [limits] = await tx
     .select({
       rate: sql<boolean>`count(*) FILTER (WHERE ${operations.createdAt} > clock_timestamp() - interval '1 minute') >= ${input.requestsPerMinute}`,
-      spend: sql<boolean>`coalesce(sum(coalesce(${generations.chargedUsd}, ${generations.reservedUsd})),0) + ${input.reservedUsd}::numeric > ${input.dailyLimitUsd}::numeric`,
+      spend:
+        input.dailyLimitUsd === undefined
+          ? sql<boolean>`false`
+          : sql<boolean>`coalesce(sum(coalesce(${generations.chargedUsd}, ${generations.reservedUsd})),0) + ${input.reservedUsd}::numeric > ${input.dailyLimitUsd}::numeric`,
     })
     .from(operations)
     .innerJoin(generations, eq(generations.operationId, operations.id))
@@ -88,7 +92,9 @@ async function admission(tx: Transaction, input: Reservation) {
       and(
         eq(operations.userId, input.userId),
         eq(operations.kind, "model-call"),
-        sql`${operations.createdAt} > clock_timestamp() - interval '24 hours'`,
+        input.dailyLimitUsd === undefined
+          ? sql`${operations.createdAt} > now() - interval '1 minute'`
+          : sql`${operations.createdAt} > now() - interval '24 hours'`,
       ),
     );
   if (!limits) throw new Error("Unable to check generation limits.");
@@ -122,6 +128,7 @@ export async function reserveGeneration(
       operationId,
       modelId,
       purpose,
+      activity: request.activity ?? usagePurpose(callId, purpose),
       mode,
       maxOutputTokens,
       pricing,

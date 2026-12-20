@@ -44,6 +44,7 @@ async function investigate(input: Options, child: Child): Promise<Finding | Fail
     modelId,
     mode: state.mode,
     purpose: "context",
+    activity: "delegation",
     messages,
     maxOutputTokens: report.output,
     tools: false,

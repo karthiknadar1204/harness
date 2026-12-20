@@ -10,7 +10,7 @@ const environment = z.object({
   GITHUB_CLIENT_ID: z.string().trim().min(1),
   GITHUB_CLIENT_SECRET: z.string().trim().min(1),
   AI_GATEWAY_API_KEY: generationConfigSchema.shape.apiKey.optional(),
-  HARNESS_DAILY_LIMIT_USD: generationConfigSchema.shape.dailyLimitUsd.optional(),
+  HARNESS_DAILY_LIMIT_USD: generationConfigSchema.shape.dailyLimitUsd,
   HARNESS_REQUESTS_PER_MINUTE: generationConfigSchema.shape.requestsPerMinute.default(10),
   HARNESS_ALLOWED_MODELS: z
     .string()
@@ -30,7 +30,7 @@ export function parseEnvironment(values: NodeJS.ProcessEnv) {
 }
 
 export function generationOptions(env: ReturnType<typeof parseEnvironment>) {
-  if (!env.AI_GATEWAY_API_KEY || !env.HARNESS_DAILY_LIMIT_USD) return null;
+  if (!env.AI_GATEWAY_API_KEY) return null;
   return {
     apiKey: env.AI_GATEWAY_API_KEY,
     dailyLimitUsd: env.HARNESS_DAILY_LIMIT_USD,

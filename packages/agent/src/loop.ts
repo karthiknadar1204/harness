@@ -297,6 +297,7 @@ async function inspectTurn(
       mode,
       modelId,
       purpose: mode === "plan" ? "plan" : "context",
+      ...(testing ? { activity: "learning" } : {}),
       messages,
       maxOutputTokens: outputTokens,
       tools: false,

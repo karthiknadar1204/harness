@@ -13,6 +13,7 @@ export {
 import { modeSchema } from "./events.ts";
 import { modelIdSchema } from "./models.ts";
 import { operationKeySchema, statusSchema } from "./operations.ts";
+import { usagePurposeSchema } from "./usage.ts";
 
 const count = z.int().nonnegative().nullable();
 const purpose = z.enum(["answer", "context", "plan"]);
@@ -34,6 +35,7 @@ export const generationRequestSchema = z
     modelId: modelIdSchema,
     mode: modeSchema,
     purpose,
+    activity: usagePurposeSchema.optional(),
     messages: z
       .array(z.strictObject({ role: z.enum(["system", "user", "assistant"]), content: text }))
       .min(1)

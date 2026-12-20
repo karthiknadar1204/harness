@@ -7,7 +7,8 @@ export const generationConfigSchema = z.strictObject({
   dailyLimitUsd: z
     .string()
     .regex(/^(0|[1-9]\d{0,11})(\.\d{1,18})?$/)
-    .refine((value) => Number(value) > 0),
+    .refine((value) => Number(value) > 0)
+    .optional(),
   requestsPerMinute: z.coerce.number().int().positive().max(10000),
 });
 export type GenerationConfig = z.infer<typeof generationConfigSchema>;

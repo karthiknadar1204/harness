@@ -162,7 +162,7 @@ test("historical retries survive session changes without authorizing a duplicate
   expect(operations.rows).toEqual([{ attempt: 1 }]);
 });
 
-test("managed spending requires a key, positive budget and valid request rate", async () => {
+test("managed usage requires a key and validates an optional operator budget and request rate", async () => {
   const settings = {
     DATABASE_URL: "postgres://localhost/harness",
     BETTER_AUTH_URL: "http://localhost:3000",
@@ -172,7 +172,11 @@ test("managed spending requires a key, positive budget and valid request rate", 
   };
   const key = { AI_GATEWAY_API_KEY: crypto.randomUUID() };
   const budget = { HARNESS_DAILY_LIMIT_USD: "0.000000001" };
-  expect(generationOptions(parseEnvironment({ ...settings, ...key }))).toBeNull();
+  expect(generationOptions(parseEnvironment({ ...settings, ...key }))).toEqual({
+    apiKey: key.AI_GATEWAY_API_KEY,
+    dailyLimitUsd: undefined,
+    requestsPerMinute: 10,
+  });
   expect(generationOptions(parseEnvironment({ ...settings, ...budget }))).toBeNull();
   for (const invalid of [
     { HARNESS_DAILY_LIMIT_USD: "0" },
