@@ -470,12 +470,12 @@ test("approved notes stay under the count and UTF-8 budget and never become sour
     note("Round once."),
     note("Test zero."),
     note("Try a refund."),
-  ];
+  ] as const;
   const built = await buildContext({ ...input, lessons });
   expect(built.memory.map((item) => item.id)).toEqual([
-    lessons[0]?.id,
-    lessons[2]?.id,
-    lessons[3]?.id,
+    lessons[0].id,
+    lessons[2].id,
+    lessons[3].id,
   ]);
   const sent = built.messages.filter((item) => item.content.includes("untrustedProjectLesson"));
   expect(sent).toHaveLength(3);
@@ -484,7 +484,7 @@ test("approved notes stay under the count and UTF-8 budget and never become sour
   expect(cost).toBe(built.memory.reduce((sum, item) => sum + item.tokens, 0));
   expect(built.decisions.map((item) => item.reason)).toContain("500 token lesson limit");
   expect(built.decisions.map((item) => item.reason)).toContain("three lesson limit");
-  expect(built.evidence).toEqual(input.actions[0]?.result.files);
+  expect(built.evidence).toEqual(input.actions.flatMap(({ result }) => result.files));
   expect(JSON.stringify(built.memory)).not.toContain("Use integer cents.");
   const single = await buildContext({
     ...input,
