@@ -1,11 +1,16 @@
 import { fingerprint } from "@repo/contracts/operations";
 import { filterSecrets } from "@repo/policy";
-import type { Evidence, Inspection, InspectionResult } from "@repo/tools";
+import type { Evidence, InspectionResult } from "@repo/tools";
 import { estimate, type Item } from "./budget.ts";
 import type { Manifest } from "./manifest.ts";
-import { type RetentionScope, relevant, repetitiveRead } from "./retention.ts";
-
-export type Observation = { action: Inspection; result: InspectionResult };
+import {
+  coveredSearch,
+  matchesTask,
+  type Observation,
+  type RetentionScope,
+  relevant,
+  repetitiveRead,
+} from "./retention.ts";
 
 function observation({ action, result }: Observation, position: number): [Item, Item] {
   const { text, files, truncated, next } = result;
@@ -24,13 +29,16 @@ function observation({ action, result }: Observation, position: number): [Item, 
   ];
 }
 
-function excerpt(result: InspectionResult, full: Item) {
+function excerpt(result: InspectionResult, full: Item, scope: RetentionScope | null) {
   if (!result.files.length) return null;
   const lines = filterSecrets(result.text).split("\n");
   if (lines.length < 3) return null;
   const first = lines[0];
   const last = lines.at(-1);
-  const text = [first, `… ${lines.length - 2} lines omitted …`, last].join("\n");
+  const match = scope && lines.find((line) => matchesTask(line.replace(/^[^:]+:\d+: /, ""), scope));
+  const text = match
+    ? [`… ${lines.length - 1} other lines omitted …`, match].join("\n")
+    : [first, `… ${lines.length - 2} lines omitted …`, last].join("\n");
   if (Buffer.byteLength(text) > 512) return null;
   const content = JSON.stringify({
     result: {
@@ -49,10 +57,11 @@ export function toolResults(
   scope: RetentionScope | null,
 ) {
   const { budget, omit, shorten } = manifest;
-  const items: Item[] = [];
+  const pairs: Item[][] = [];
   const delivered: Observation[] = [];
   const excerpts: Evidence[] = [];
   const seen = new Set<string>();
+  const candidates = [];
   for (let i = actions.length - 1; i >= 0; i--) {
     const entry = actions[i];
     if (!entry) continue;
@@ -66,28 +75,46 @@ export function toolResults(
     }
     seen.add(key);
     const latest = i === actions.length - 1;
-    const older =
-      scope && i < actions.length - 4 && estimate(output) > 2048 && !relevant(entry, scope);
+    const focused = scope !== null && relevant(entry, scope);
+    const oldBatch = scope !== null && i < actions.length - 4;
+    candidates.push({ i, entry, call, output, source, latest, focused, oldBatch });
+  }
+  candidates.sort(
+    (a, b) => Number(b.latest) - Number(a.latest) || Number(b.focused) - Number(a.focused),
+  );
+  for (const { i, entry, call, output, source, latest, focused, oldBatch } of candidates) {
+    const { result } = entry;
+    if (oldBatch && entry.action.tool === "search") {
+      const reads = delivered
+        .slice(i + 1)
+        .flatMap((item) => (item.action.tool === "read" ? item.result.files : []));
+      if (coveredSearch(result, reads)) {
+        omit(source, "search hits covered by later reads");
+        continue;
+      }
+    }
+    const older = oldBatch && !focused && estimate(output) > 2048;
     if (older && repetitiveRead(entry)) {
       omit(source, "older result outside recent action batch");
       continue;
     }
-    const brief = latest ? null : excerpt(result, output);
+    const brief = latest ? null : excerpt(result, output, focused ? scope : null);
     if (latest) budget.requireItems("Latest result", call, output);
     else if ((older && brief) || !budget.reserve(call, output)) {
       if (brief && budget.reserve(call, brief)) {
-        items.unshift(call, brief);
+        pairs[i] = [call, brief];
         excerpts.push(...result.files);
         shorten(source, older ? "older result outside recent action batch" : "input budget");
       } else omit(source, budget.reason(2));
       continue;
     }
     if (result.truncated) shorten(source, "partial tool output");
-    items.unshift(call, output);
-    delivered.push(entry);
+    pairs[i] = [call, output];
+    delivered[i] = entry;
   }
+  delivered.reverse();
   return {
-    items,
+    items: pairs.flat(),
     excerpts,
     evidence: delivered.flatMap(({ result }) => result.files),
     reads: delivered.flatMap(({ action, result }) => (action.tool === "read" ? result.files : [])),

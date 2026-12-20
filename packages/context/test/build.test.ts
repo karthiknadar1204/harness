@@ -473,7 +473,7 @@ test("a named read that only fits as an excerpt loses authority and is checked f
   using data = fixture();
   const { input, write, inspect } = data;
   const path = "src/prices.ts";
-  input.prompt = `Review ${path}.`;
+  input.prompt = `Review price44 in ${path}.`;
   input.contextWindow = 5000;
   input.outputTokens = 512;
   write(path, Array.from({ length: 90 }, (_, i) => `const price${i} = ${i};`).join("\n"));
@@ -483,6 +483,7 @@ test("a named read that only fits as an excerpt loses authority and is checked f
   expect(budget.estimated).toBeLessThanOrEqual(budget.inputLimit);
   const position = manifest.findIndex((item) => item.source === `read ${path}`);
   expect(manifest[position - 1]?.source).toBe("action 1");
+  expect(messages[position]?.content).toContain("const price44 = 44;");
   expect(JSON.parse(messages[position]?.content ?? "").result).toMatchObject({
     truncated: true,
     ranges: [],
@@ -491,6 +492,50 @@ test("a named read that only fits as an excerpt loses authority and is checked f
   expect(evidence.some((file) => file.path === path)).toBe(false);
   write(path, "const replacement = 1;");
   await expect(buildContext(input)).rejects.toThrow("Excerpt source changed");
+});
+
+test("an older search disappears only when newer delivered reads cover every hit", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  write("src/tax.ts", "export const taxRate = 1;\nexport const tax = taxRate * 3;");
+  await inspect({ tool: "search", path: "src/tax.ts", query: "taxRate" });
+  await inspect({ tool: "read", path: "src/tax.ts", start: 1, end: 1 });
+  await readNewerBatch(data);
+  const partial = await buildContext(input);
+  expect(partial.manifest.map((item) => item.source)).toContain("search src/tax.ts");
+  expect(partial.reads.some((file) => file.path === "src/tax.ts" && file.end === 2)).toBe(false);
+
+  await inspect({ tool: "read", path: "src/tax.ts", start: 2, end: 2 });
+  const covered = await buildContext(input);
+  const sources = covered.manifest.map((item) => item.source);
+  expect(sources).not.toContain("search src/tax.ts");
+  expect(sources).not.toContain("action 1");
+  expect(covered.evidence.filter((file) => file.path === "src/tax.ts")).toHaveLength(2);
+  expect(covered.reads).toEqual(covered.evidence);
+  expect(covered.messages.at(-1)?.content).toContain("taxRate * 3");
+});
+
+test("a tight window reserves the latest pair and the requested source before unrelated reads", async () => {
+  using data = fixture();
+  const { input, write, inspect } = data;
+  input.contextWindow = 5700;
+  input.outputTokens = 512;
+  input.prompt = "Check src/requested.ts.";
+  for (const name of ["requested", "unrelated"]) {
+    const path = `src/${name}.ts`;
+    write(path, `export const ${name} = "${"a".repeat(1400)}";`);
+    await inspect({ tool: "read", path, start: 1, end: 1 });
+  }
+  await readNewerBatch(data);
+  const built = await buildContext(input);
+  const paths = built.reads.map((file) => file.path);
+  expect(paths).toContain("src/requested.ts");
+  expect(paths).not.toContain("src/unrelated.ts");
+  expect(paths).toContain("src/total3.ts");
+  const calls = built.manifest.map((m) => m.source).filter((s) => s.startsWith("action "));
+  expect(calls[0]).toBe("action 1");
+  expect(calls.at(-1)).toBe("action 6");
+  expect(built.budget.estimated).toBeLessThanOrEqual(built.budget.inputLimit);
 });
 
 test("old large reads become paired excerpts, losing citation and edit authority until reopened", async () => {

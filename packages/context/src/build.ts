@@ -7,10 +7,10 @@ import type { Item } from "./budget.ts";
 import { contextManifest, type Manifest } from "./manifest.ts";
 import { recallItems } from "./memory.ts";
 import { prefix } from "./prefix.ts";
-import { retentionScope } from "./retention.ts";
+import { type Observation, retentionScope } from "./retention.ts";
 import { formatMap, type Retrieval } from "./retrieve.ts";
 import type { SelectedSkill } from "./skills.ts";
-import { type Observation, toolResults } from "./tool-results.ts";
+import { toolResults } from "./tool-results.ts";
 
 export type ContextInput = {
   workspace: ToolWorkspace;
@@ -131,7 +131,8 @@ export async function assembleContext(input: ContextInput, policy: { maskOlderRe
   const { budget, include, omit, shorten } = manifest;
   const { items, selected, user } = prefix(input, manifest);
   const { required, optional } = previousExchanges(input, user.content, manifest);
-  const scope = policy.maskOlderResults ? retentionScope(input, user.content) : null;
+  const scope =
+    policy.maskOlderResults && actions.length > 1 ? retentionScope(input, user.content) : null;
   const observations = toolResults(actions, manifest, scope);
   const memory = recallItems(input.reference ? [] : (input.lessons ?? []), manifest);
   const mapLimit = Math.min(

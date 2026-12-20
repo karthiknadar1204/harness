@@ -1,7 +1,9 @@
 import { filterSecrets } from "@repo/policy";
+import type { Evidence, Inspection, InspectionResult } from "@repo/tools";
 import type { ContextInput } from "./build.ts";
 import { promptScope } from "./scope.ts";
-import type { Observation } from "./tool-results.ts";
+
+export type Observation = { action: Inspection; result: InspectionResult };
 
 export function retentionScope(input: ContextInput, prompt: string) {
   const { workspace, cwd, plan, retrieval } = input;
@@ -20,13 +22,30 @@ export function retentionScope(input: ContextInput, prompt: string) {
 
 export type RetentionScope = ReturnType<typeof retentionScope>;
 
-export function relevant({ action, result }: Observation, scope: RetentionScope) {
-  if (action.tool === "diagnostics") return true;
-  if (result.files.some((file) => scope.paths.has(file.path))) return true;
-  const words = filterSecrets(result.text)
+export function matchesTask(text: string, scope: RetentionScope) {
+  const words = filterSecrets(text)
     .toLowerCase()
     .match(/[\p{L}_][\p{L}\p{N}_]*/gu);
   return words?.some((word) => scope.terms.has(word)) ?? false;
+}
+
+export function relevant({ action, result }: Observation, scope: RetentionScope) {
+  if (action.tool === "diagnostics") return true;
+  if (result.files.some((file) => scope.paths.has(file.path))) return true;
+  return matchesTask(result.text, scope);
+}
+
+export function coveredSearch(result: InspectionResult, reads: Evidence[]) {
+  if (result.truncated || !result.files.length) return false;
+  return result.files.every((hit) =>
+    reads.some(
+      (read) =>
+        read.path === hit.path &&
+        read.version === hit.version &&
+        read.start <= hit.start &&
+        read.end >= hit.end,
+    ),
+  );
 }
 
 export function repetitiveRead({ action, result }: Observation) {
