@@ -3,6 +3,7 @@ import {
   type CommandContext,
   ConversationChanged,
   commandStatus,
+  delegateRequest,
   failedCommand,
   type InferenceBudget,
   regressionRequest,
@@ -12,7 +13,7 @@ import {
   runGeneration,
   stopEvents,
 } from "@repo/agent";
-import { createRetrieval } from "@repo/context";
+import { createRetrieval, skillRequest } from "@repo/context";
 import type { CommandEvents, CommandState } from "@repo/contracts/events";
 import { selectionReceipt } from "@repo/contracts/models";
 import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
@@ -33,10 +34,12 @@ import { verifiedSession } from "../auth/session.ts";
 import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
 import { contextCommand } from "../terminal/references.ts";
+import { eventHooks, type Interaction } from "./actions.ts";
 import { artifactCommand } from "./artifacts.ts";
 import { assess } from "./assessment.ts";
 import { compactCommand, compactReplay, invalidCompact } from "./context.ts";
 import { diffCommand } from "./edits.ts";
+import { integration } from "./integrations.ts";
 import { memoryCommand, memoryRequest } from "./memory.ts";
 import { navigation } from "./navigation.ts";
 import { type ProviderChoice, resolveProvider } from "./provider.ts";
@@ -271,9 +274,44 @@ export async function openController({
         );
     },
     inference: () => inference,
+    integration(
+      input: string,
+      key: OperationKey,
+      state: CommandState,
+      signal: AbortSignal,
+      io: Interaction | null,
+    ) {
+      return integration(
+        {
+          db,
+          state,
+          workspace: tools,
+          configDir: settings.configDir,
+          profile,
+          signal,
+          verify: () => this.verifySession(),
+        },
+        input,
+        key,
+        io,
+      );
+    },
+    afterVerify(state: CommandState, signal: AbortSignal, io: Interaction, turns: string[]) {
+      return eventHooks(
+        { db, state, workspace: tools, signal, verify: () => this.verifySession() },
+        io,
+        "after-verify",
+        turns.join("+"),
+      );
+    },
     canGenerate(input: string, state: CommandState) {
       if (!inference) return false;
       if (!input.trimStart().startsWith("/")) return true;
+      if (
+        inference.withContext &&
+        (delegateRequest.test(input.trim()) || skillRequest.test(input.trim()))
+      )
+        return true;
       return state.mode === "code" && inference.withContext && regressionRequest.test(input.trim());
     },
     usage: (state: CommandState, signal: AbortSignal) =>

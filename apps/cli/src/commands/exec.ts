@@ -9,6 +9,7 @@ import { loadSettings } from "../settings.ts";
 import { processSignals, type StopCode } from "../terminal/signals.ts";
 import { assessmentRequest } from "./assessment.ts";
 import { readPrompt, requireTrustedRoot } from "./input.ts";
+import { integrationRequest } from "./integrations.ts";
 import { isNavigation } from "./navigation.ts";
 import { type Controller, openController } from "./registry.ts";
 import { streamOutput } from "./stream.ts";
@@ -107,6 +108,22 @@ export async function runExec(command: ExecCommand) {
   }
   if (controller.inference() && controller.canGenerate(input.data, controller.readState()))
     return await streamOutput(controller, command, input.data);
+  if (integrationRequest(input.data)) {
+    const cancel = new AbortController();
+    using _signals = processSignals((code) => cancel.abort(code));
+    const result = await controller.integration(
+      input.data,
+      command.requestId,
+      controller.readState(),
+      AbortSignal.any([cancel.signal, AbortSignal.timeout(30000)]),
+      null,
+    );
+    return writeResult(
+      cancel.signal.aborted ? stopEvents(command.requestId, cancel.signal.reason) : result,
+      command.json,
+      controller.inference(),
+    );
+  }
   const { events } = controller.execute(input.data, command.requestId, null);
   return await writeResult(events, command.json, controller.inference());
 }

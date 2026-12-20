@@ -20,6 +20,7 @@
     "@repo/learning": "workspace:*",
     "@repo/memory": "workspace:*",
     "@repo/models": "workspace:*",
+    "@repo/policy": "workspace:*",
     "@repo/session": "workspace:*",
     "@repo/tools": "workspace:*",
     "@repo/verify": "workspace:*",

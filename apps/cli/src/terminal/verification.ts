@@ -46,6 +46,13 @@ export async function verify(request: Request) {
     print(result.text);
     if (result.learning === "proposed")
       print("A local lesson is ready. Inspect its evidence with /memory review.");
+    if (!signal.aborted && (result.verdict === "fixed" || result.verdict === "passed")) {
+      try {
+        await controller.afterVerify(state, signal, { review, print, progress }, prepared.turns);
+      } catch {
+        print("Post-verification hook unavailable. Check /hooks. Verification report preserved.");
+      }
+    }
     if (!model?.withContext) return;
     const next = session.next(result, signal);
     if (!next) return;

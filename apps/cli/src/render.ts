@@ -34,7 +34,22 @@ Interactive tools use paths relative to the confirmed project root.
   /run bun test ./a.test.ts    Append dependency paths to include them
 
 Tools require an interactive terminal. Each write and process needs approval.
-Processes use local Docker with external networking disabled.
+Scripts, hooks and MCP servers use local Docker with external networking disabled.
+Publishing uses Git and GitHub with separate approval for each change.
+  /diff staged                 Inspect staged files
+  /commit <message>            Commit staged changes only
+  /push                        Publish the current branch to origin
+  /pr <base> <title>           Open a GitHub pull request
+  /publish status [id]         Check the last or selected publication
+  /actions [id]                Inspect reviewed actions
+  /skills [name fragment]      Find project skills
+  /skill <name> [question]     Inspect or use one skill with --context
+  /tools [server] [query]      List approved servers or search tools
+  /tool <server>/<name> [JSON] Inspect the schema or invoke with arguments
+  /hooks [enable|disable name] Review project hook permissions
+  /hook <name> [action-id]     Run a hook or replay a recorded decision
+  /delegate <path> <question> [ | <path> <question>]
+                               Investigate one or two files with --context
 The private local journal stores approved file contents for recovery and undo.
 Context runs save filtered excerpts, inspections and model calls in the local journal.
   /compact                     Summarize older exchanges locally without a model call

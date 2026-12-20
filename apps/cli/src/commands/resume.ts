@@ -132,6 +132,8 @@ function summary(action: Review) {
     return action.lines.filter((line) => line.startsWith("Run twice")).join(" ");
   if (action.tool === "install") return "Dependency download for verification.";
   if (action.tool === "repair") return "Model repair request.";
+  if (action.tool !== "export" && action.tool !== "delete")
+    return "Approval for one project action.";
   return "Local history export.";
 }
 

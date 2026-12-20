@@ -11,6 +11,7 @@ import { maxPromptLength, type OperationKey, operationKeySchema } from "@repo/co
 import type { EditMessage, PendingEdit, PendingTool, ToolResult } from "@repo/tools";
 import { CopyError } from "@repo/verify";
 import { assessmentRequest } from "../commands/assessment.ts";
+import { integrationRequest } from "../commands/integrations.ts";
 import { memoryRequest } from "../commands/memory.ts";
 import { isNavigation } from "../commands/navigation.ts";
 import { type Controller, ConversationChanged } from "../commands/registry.ts";
@@ -259,6 +260,18 @@ export async function runTerminal(controller: Controller, initial: CommandState,
   async function request(input: string, key: OperationKey, signal: AbortSignal) {
     const usage = input.trim() === "/usage";
     try {
+      if (integrationRequest(input) && !controller.canGenerate(input, state)) {
+        progress("Checking project action");
+        const events = await controller.integration(input, key, state, signal, {
+          review,
+          progress,
+          print(text) {
+            if (!closing) append(safeText(text));
+          },
+        });
+        if (!closing) show(events, input);
+        return;
+      }
       if (assessmentRequest.test(input.trim())) {
         progress("Reviewing lesson evidence");
         const events = await controller.assess(input, key, state, signal);
@@ -294,7 +307,8 @@ export async function runTerminal(controller: Controller, initial: CommandState,
     if (start.command === "new") {
       transcript.clear();
       editor = promptEditor(tui, [], submit);
-    } else if (!memoryRequest.test(input.trim())) editor.addToHistory(input);
+    } else if (!memoryRequest.test(input.trim()) && !integrationRequest(input))
+      editor.addToHistory(input);
     if (event.type === "models") {
       const picker = modelPicker(event, submit, cancel);
       picking = true;
@@ -305,7 +319,11 @@ export async function runTerminal(controller: Controller, initial: CommandState,
       return;
     }
     const result = renderResult(event, controller.inference());
-    const label = /^\/memory edit\s/.test(input.trim()) ? "/memory edit" : input;
+    const label = /^\/memory edit\s/.test(input.trim())
+      ? "/memory edit"
+      : integrationRequest(input)
+        ? (input.trim().split(/\s+/)[0] ?? "/actions")
+        : input;
     append(`${promptLabel(label)}${finish.exitCode === 0 ? result : warning(result)}\n`);
     edit();
   }
@@ -368,6 +386,7 @@ export async function runTerminal(controller: Controller, initial: CommandState,
       const key = operationKeySchema.parse(crypto.randomUUID());
       if (
         input.trim() === "/usage" ||
+        integrationRequest(input) ||
         assessmentRequest.test(input.trim()) ||
         controller.canGenerate(input, state)
       ) {
