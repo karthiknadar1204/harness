@@ -111,7 +111,7 @@ test("a real v1 journal upgrades once and replays old requests without assigning
   const previous = seedVersionOne(options.stateDir);
   const db = await openJournal(options);
   try {
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     expect(submitTurn(db, models, request)).toEqual({
       ...previous,
       kind: "replay",
