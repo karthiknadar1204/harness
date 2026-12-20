@@ -1,0 +1,118 @@
+.install {
+  width: min(100%, 45rem);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.install h1 {
+  font-size: clamp(2.5rem, 7vw, 4rem);
+  margin: 0.8rem 0 1rem;
+}
+
+.install .intro {
+  font-size: 1.09rem;
+  text-wrap: pretty;
+}
+
+.install section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  margin-top: 2rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--line);
+}
+
+.install h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 620;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+}
+
+.install a:not([class]) {
+  color: var(--green);
+  font-weight: 550;
+}
+
+.platform {
+  margin: 0;
+  padding: 0;
+  border: none;
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.platform legend {
+  padding: 0 0 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 570;
+}
+
+.platform label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.55rem 1rem;
+  min-height: 44px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.platform label:has(:checked) {
+  border-color: var(--green);
+  background: #e8efe1;
+}
+
+.platform input {
+  margin: 0;
+  accent-color: var(--green);
+}
+
+.shell {
+  background: var(--ink);
+  color: #edf6e5;
+  border-radius: 14px;
+  padding: 0.75rem clamp(0.85rem, 3vw, 1.5rem) 1.4rem;
+  font-size: 0.86rem;
+}
+
+.shell > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #476050;
+}
+
+.shell button {
+  min-height: 38px;
+  background: #304c41;
+  border: 1px solid #61796d;
+  padding: 0.35rem 0.75rem;
+  font-size: inherit;
+}
+
+.shell button:focus-visible {
+  outline-color: var(--lime);
+}
+
+.shell > span {
+  color: var(--lime);
+}
+
+.shell > span:not(:empty) {
+  display: block;
+  margin-top: 0.8rem;
+}
+
+.shell pre {
+  margin: 1rem 0 0;
+  white-space: pre-wrap;
+  line-height: 1.8;
+}

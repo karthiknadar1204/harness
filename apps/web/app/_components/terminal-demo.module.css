@@ -1,0 +1,139 @@
+.terminal {
+  position: relative;
+  background: var(--ink);
+  color: #f7faf2;
+  border-radius: 16px;
+  box-shadow: 0 24px 48px -28px #152d2666;
+  margin: 0;
+  min-width: 0;
+  --pad: clamp(1rem, 2vw, 1.7rem);
+}
+
+.terminal::before {
+  content: "";
+  position: absolute;
+  inset: -3rem -4vw;
+  z-index: -1;
+  background: radial-gradient(#9ab6a3 1px, transparent 1.3px) 0 0 / 13px 13px;
+  mask-image: radial-gradient(ellipse, black 55%, transparent 76%);
+}
+
+.terminal figcaption,
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.terminal figcaption {
+  justify-content: space-between;
+  padding: 1rem var(--pad);
+  color: #c4d4ca;
+  font-size: 0.78rem;
+  border-bottom: 1px solid #385146;
+}
+
+.terminal figcaption > span:first-child {
+  color: #f7faf2;
+  font-family: var(--font-geist-mono), monospace;
+}
+
+.terminal figcaption span span {
+  color: var(--lime);
+  font-size: 1.1rem;
+  font-weight: 650;
+  margin-right: 0.3rem;
+}
+
+.screen {
+  padding: 1.55rem var(--pad);
+  min-height: 20rem;
+}
+
+.screen h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  line-height: 1.3;
+  font-weight: 550;
+  letter-spacing: -0.015em;
+}
+
+.screen pre {
+  margin: 1.3rem 0 0;
+  font-size: clamp(0.78rem, 1.1vw, 0.87rem);
+  line-height: 1.62;
+  color: #cfdfd6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.screen b,
+.screen span {
+  display: block;
+}
+
+.screen b {
+  color: var(--lime);
+  font-weight: 530;
+}
+
+.screen b:not(:first-child) {
+  margin-top: 1rem;
+}
+
+.removed {
+  color: #ffc1ab;
+}
+
+.added {
+  color: #aaf3bb;
+}
+
+.controls {
+  border-top: 1px solid #385146;
+  padding: 0.65rem clamp(0.5rem, 1.3vw, 1.2rem);
+}
+
+.controls button {
+  min-height: 2.45rem;
+  padding: 0.5rem clamp(0.45rem, 1vw, 0.8rem);
+  font-size: 0.84rem;
+  color: #c8dacf;
+  background: transparent;
+  gap: 0.5rem;
+}
+
+.controls button[aria-pressed="true"] {
+  background: #324e40;
+  color: var(--lime);
+}
+
+.controls button:focus-visible {
+  outline-color: var(--lime);
+}
+
+.controls .play {
+  color: white;
+  margin-left: auto;
+}
+
+.play span {
+  color: var(--lime);
+  font-size: 0.75rem;
+}
+
+@media (max-width: 410px) {
+  .controls {
+    gap: 0.1rem;
+  }
+
+  .controls button {
+    padding-inline: 0.35rem;
+    font-size: 0.79rem;
+  }
+
+  .screen {
+    min-height: 23rem;
+  }
+}
