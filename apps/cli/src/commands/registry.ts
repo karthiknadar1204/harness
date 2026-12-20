@@ -25,7 +25,7 @@ import {
 } from "@repo/session";
 import { startEdit } from "@repo/tools";
 import { CopyError, prepareVerification } from "@repo/verify";
-import { registerWorkspace, type Workspace } from "@repo/workspace";
+import { registerWorkspace, type Workspace, worktreeIdentity } from "@repo/workspace";
 import { verifiedSession } from "../auth/session.ts";
 import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
@@ -78,7 +78,10 @@ export async function openController({
     protectedRoots: [settings.stateDir, settings.configDir, cacheDirectory()],
   };
   const tool = localTools(db, tools);
-  const sessions = sessionCommands(db, tools, settings.stateDir);
+  const sessions = sessionCommands(db, tools, settings.stateDir, () => {
+    if (worktreeIdentity(workspace, profile) !== worktreeId)
+      throw new ConversationChanged("Workspace changed. Start Harness again.");
+  });
   const context: CommandContext = {
     project: basename(root) || root,
     root,
@@ -186,6 +189,7 @@ export async function openController({
     execute,
     sessions,
     async verifySession() {
+      sessions.trust();
       if (!account) return;
       const active = (await verifiedSession(profile)).account;
       if (active.userId !== account.userId || active.origin !== account.origin)
@@ -225,6 +229,7 @@ export async function openController({
         signal,
       };
       if (!withContext) return runGeneration(options);
+      sessions.trust();
       const selection =
         provider.kind === "local" ? null : resolveModel(context, state, choice.modelId, Date.now());
       const modelId = selection?.model.id ?? choice.modelId;

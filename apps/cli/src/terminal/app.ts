@@ -312,7 +312,7 @@ export async function runTerminal(controller: Controller, initial: CommandState,
         return;
       }
       const action = controller.sessions.change(state, input);
-      if (action.respond) {
+      if ("respond" in action) {
         const choice = await review(action.review, signal);
         if (closing) return;
         if (choice === "approve") await controller.verifySession();

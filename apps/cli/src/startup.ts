@@ -42,11 +42,12 @@ export async function start(
     provider,
     withContext,
   });
-  const state =
-    resume && resume !== "list" ? controller.sessions.resume(resume, null) : controller.readState();
+  const opened = resume && resume !== "list" ? controller.sessions.resume(resume, null) : null;
+  const state = opened?.state ?? controller.readState();
+  const welcome = opened?.text ?? (resume === "list" ? controller.sessions.welcome(state) : "");
   const { profile, mode } = controller.status(state);
   const header = renderProject({ workspace, git, profile, mode });
   const { runTerminal } = await import("./terminal/app.ts");
   process.stdout.write(header);
-  return await runTerminal(controller, state, controller.sessions.welcome(resume, state));
+  return await runTerminal(controller, state, welcome);
 }

@@ -8,6 +8,7 @@ import {
 import { fingerprint, type OperationKey, type OperationStatus } from "@repo/contracts/operations";
 import { requireScope } from "./db.ts";
 import type { Connection, GenerationLease } from "./generations.ts";
+import { readIntent } from "./operations.ts";
 import { finishAttempt, reconcileAttempt } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
@@ -64,12 +65,19 @@ export function readGeneration(db: Database, id: OperationKey) {
     return parsed;
   });
   const step = db
-    .query<{ digest: string }, [string]>(
-      "SELECT o.fingerprint AS digest FROM operations o JOIN generations g ON g.step_operation=o.id WHERE g.call_id=?",
+    .query<{ fingerprint: string; intent: string }, [string]>(
+      "SELECT o.fingerprint,o.intent FROM operations o JOIN generations g ON g.step_operation=o.id WHERE g.call_id=?",
     )
     .get(id);
   if (!step) throw new Error("Missing model call.");
-  return { events, receipt: usage(row), status: row.status, digest: step.digest };
+  const intent = readIntent(step);
+  const digest =
+    intent && typeof intent === "object" && "requestDigest" in intent
+      ? intent.requestDigest
+      : step.fingerprint;
+  if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))
+    throw new Error("Invalid model request digest.");
+  return { events, receipt: usage(row), status: row.status, digest };
 }
 
 function finish(

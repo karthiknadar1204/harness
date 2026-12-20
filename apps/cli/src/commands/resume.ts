@@ -13,6 +13,7 @@ import {
   historyRecord,
   listConversations,
   prepareDeletion,
+  recentInputs,
   requireCurrentConversation,
   resumeConversation,
   searchHistory,
@@ -25,6 +26,10 @@ import { prepareExport } from "./export.ts";
 
 const uuid = z.uuid();
 const pageSize = 10;
+
+type HistoryChange =
+  | { state: CommandState; text: string }
+  | { review: Review; respond: (choice: "approve" | "deny" | "cancel") => string };
 
 export function historyAction(input: string) {
   return /^\/(open|fork|dismiss|delete|export)(?:\s|$)/.test(input.trim());
@@ -130,15 +135,27 @@ function summary(action: Review) {
   return "Local history export.";
 }
 
-export function sessionCommands(db: Database, tools: ToolWorkspace, stateDir: string) {
+export function sessionCommands(
+  db: Database,
+  tools: ToolWorkspace,
+  stateDir: string,
+  verifyWorktree: () => void,
+) {
   function trust() {
+    verifyWorktree();
     if (!tools.identity || tools.identity !== workspaceIdentity(tools.root))
       throw new Error("Workspace changed. Start Harness again.");
   }
   function resume(id: string, expected: CommandState | null) {
     trust();
     if (!uuid.safeParse(id).success) throw new Error("Use a full conversation ID from /sessions.");
-    return resumeConversation(db, id, expected);
+    return db
+      .transaction(() => {
+        const state = resumeConversation(db, id, expected);
+        recentInputs(db, id);
+        return { state, text: restored(state) };
+      })
+      .immediate();
   }
   function restored(state: CommandState) {
     trust();
@@ -172,23 +189,24 @@ export function sessionCommands(db: Database, tools: ToolWorkspace, stateDir: st
       );
     }
   }
-  function change(state: CommandState, input: string) {
+  function change(state: CommandState, input: string): HistoryChange {
     trust();
     requireCurrentConversation(db, state);
     const [verb, arg, extra] = input.trim().split(/\s+/);
     if (verb === "/export") return prepareExport(db, state, tools, stateDir, input);
     if (extra) throw new Error("Unexpected arguments. Check /help.");
     if (verb === "/fork" && !arg) {
-      const branch = forkConversation(db, state);
-      return {
-        state: branch,
-        text: `Forked conversation ${branch.conversationId} from ${state.conversationId}.\n${timeline(db, branch.conversationId, 1)}`,
-      };
+      return db
+        .transaction(() => {
+          const branch = forkConversation(db, state);
+          return {
+            state: branch,
+            text: `Forked conversation ${branch.conversationId} from ${state.conversationId}.\n${timeline(db, branch.conversationId, 1)}`,
+          };
+        })
+        .immediate();
     }
-    if (verb === "/open" && arg) {
-      const next = resume(arg, state);
-      return { state: next, text: restored(next) };
-    }
+    if (verb === "/open" && arg) return resume(arg, state);
     if (verb === "/dismiss" && arg) {
       dismissReview(db, state, arg);
       return { state, text: "Interrupted approval dismissed. No action taken." };
@@ -197,7 +215,12 @@ export function sessionCommands(db: Database, tools: ToolWorkspace, stateDir: st
       throw new Error("Use /open <id>, /fork, /dismiss <review-id> or /delete [id].");
     const id = arg ?? state.conversationId;
     const deletion = prepareDeletion(db, state, id);
-    const { title } = conversationSummary(db, id);
+    let title: string;
+    try {
+      title = conversationSummary(db, id).title;
+    } catch {
+      title = "Title unavailable. Verify the conversation ID before deleting.";
+    }
     const review = {
       tool: "delete",
       root: tools.root,
@@ -206,6 +229,9 @@ export function sessionCommands(db: Database, tools: ToolWorkspace, stateDir: st
       lines: [
         `Delete local conversation ${id}`,
         JSON.stringify(title),
+        ...(deletion.uncertain
+          ? ["A local or direct call has an unknown result. Its receipt will be discarded."]
+          : []),
         "Remove messages, logs, usage and undo history, including references in forks.",
         "Existing exports and workspace files remain. Request IDs stay retired.",
         "This deletion cannot be undone.",
@@ -222,13 +248,12 @@ export function sessionCommands(db: Database, tools: ToolWorkspace, stateDir: st
     };
   }
   return {
+    trust,
     read,
     change,
     resume,
-    welcome(selection: string | null, state: CommandState) {
-      if (selection === null) return "";
-      const view = restored(state);
-      return selection === "list" ? `${view}\n\n${sessions(db, state, 1)}` : view;
+    welcome(state: CommandState) {
+      return `${restored(state)}\n\n${sessions(db, state, 1)}`;
     },
     track(state: CommandState, action: Review) {
       if (action.tool === "delete") return null;

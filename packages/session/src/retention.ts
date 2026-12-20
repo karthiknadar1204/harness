@@ -4,6 +4,7 @@ import type { CommandState } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
 import { writeActiveState } from "./command-state.ts";
 import { retireRequests } from "./erased.ts";
+import { markExpired } from "./recover.ts";
 import { requireCurrentConversation, requireSettledWorkspace } from "./resume.ts";
 import { immediate } from "./transaction.ts";
 
@@ -12,14 +13,22 @@ function inspect(db: Database, expected: CommandState, id: string) {
   if (!db.query("SELECT 1 FROM conversations WHERE id=?").get(id))
     throw new Error("No matching conversation in this project.");
   requireSettledWorkspace(db, id);
-  if (
-    db
-      .query(
-        "SELECT 1 FROM operations WHERE conversation_id=? AND status IN ('running','uncertain')",
-      )
-      .get(id)
-  )
-    throw new Error("Running or uncertain operation. Inspect /usage before deleting.");
+  markExpired(db);
+  const unresolved = db
+    .query<{ status: string; connection: string | null }, [string]>(`
+      SELECT o.status,coalesce(c.connection,g.connection) AS connection
+      FROM operations o
+      LEFT JOIN context_runs c ON c.operation_id=o.id
+      LEFT JOIN generations g ON g.step_operation=o.id OR g.turn_operation=o.id
+      WHERE o.conversation_id=? AND o.status IN ('running','uncertain')
+    `)
+    .all(id);
+  for (const { status, connection } of unresolved) {
+    if (status === "running") throw new Error("Running operation. Inspect /usage before deleting.");
+    if (connection !== "local" && connection !== "direct")
+      throw new Error("Uncertain operation. Inspect /usage before deleting.");
+  }
+  return unresolved.length > 0;
 }
 
 function purge(db: Database, id: string) {
@@ -64,9 +73,9 @@ function revision(db: Database) {
 }
 
 export function prepareDeletion(db: Database, expected: CommandState, targetId: string) {
-  const before = immediate(db, () => {
-    inspect(db, expected, targetId);
-    return revision(db);
+  const { before, uncertain } = immediate(db, () => {
+    const uncertain = inspect(db, expected, targetId);
+    return { before: revision(db), uncertain };
   });
   function respond(): CommandState {
     return immediate(db, () => {
@@ -85,7 +94,7 @@ export function prepareDeletion(db: Database, expected: CommandState, targetId: 
       return state;
     });
   }
-  return { respond };
+  return { respond, uncertain };
 }
 
 export function deleteConversation(db: Database, expected: CommandState, targetId: string) {

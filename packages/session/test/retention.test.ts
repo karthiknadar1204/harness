@@ -238,17 +238,32 @@ test("a request awaiting approval in another terminal cannot proceed after delet
   expect(release).toThrow("no longer active");
 });
 
-test("deletion preserves running and uncertain generation evidence", async () => {
+test("deletion preserves running and uncertain managed generation evidence", async () => {
+  using t = await fixture();
+  const { db, state } = t;
+  const input = { ...generation(state), connection: "managed" as const };
+  const claim = beginGeneration(db, input);
+  if (claim.kind !== "created") throw new Error(claim.kind);
+  const remove = () => deleteConversation(db, state, state.conversationId);
+  expect(remove).toThrow("Running operation");
+  suspendGeneration(db, claim.lease);
+  expect(remove).toThrow("Uncertain operation");
+  expect(readGeneration(db, input.key)?.status).toBe("uncertain");
+});
+
+test("uncertain local calls can be discarded after review without allowing another dispatch", async () => {
   using t = await fixture();
   const { db, state } = t;
   const input = generation(state);
   const claim = beginGeneration(db, input);
   if (claim.kind !== "created") throw new Error(claim.kind);
-  const remove = () => deleteConversation(db, state, state.conversationId);
-  expect(remove).toThrow("uncertain");
+  expect(() => prepareDeletion(db, state, state.conversationId)).toThrow("Running operation");
   suspendGeneration(db, claim.lease);
-  expect(remove).toThrow("uncertain");
-  expect(readGeneration(db, input.key)?.status).toBe("uncertain");
+  const deletion = prepareDeletion(db, state, state.conversationId);
+  expect(deletion.uncertain).toBe(true);
+  const fresh = deletion.respond();
+  expect(beginGeneration(db, { ...input, state: fresh }).kind).toBe("expired");
+  expect(readGeneration(db, input.key)).toBeNull();
 });
 
 test("deleting an ancestor drops inherited entries without deleting descendants or their local prompts", async () => {

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generationRequestSchema } from "@repo/contracts/generations";
-import { operationKeySchema } from "@repo/contracts/operations";
+import { fingerprint, operationKeySchema } from "@repo/contracts/operations";
 import {
   appendGeneration,
   approvePlan,
@@ -87,6 +87,12 @@ test("one turn owns the dispatch, ordered deltas recover after restart and never
   const started = beginGeneration(db, input);
   if (started.kind !== "created") throw new Error(started.kind);
   const callId = input.request.callId;
+  expect(readGeneration(db, callId)?.digest).toBe(fingerprint(input.request));
+  db.run("UPDATE operations SET intent=?,fingerprint=? WHERE kind='model-call'", [
+    JSON.stringify(input.request),
+    fingerprint(input.request),
+  ]);
+  expect(readGeneration(db, callId)?.digest).toBe(fingerprint(input.request));
   expect(beginGeneration(db, input).kind).toBe("replay");
   expect(beginGeneration(db, { ...input, destination: "http://127.0.0.1:2345" }).kind).toBe(
     "conflict",
@@ -149,13 +155,22 @@ test("context steps share one parent, replay one verified answer and keep provid
   };
   for (const position of [1, 2]) {
     const callId = operationKeySchema.parse(`step-${position}`);
+    const request = generationRequestSchema.parse({
+      ...input.request,
+      callId,
+      messages: [{ role: "user", content: "Private inherited receipt" }, ...input.request.messages],
+    });
     const step = beginGeneration(db, {
       ...input,
       key: callId,
-      request: { ...input.request, callId },
+      request,
       parent: { turn: run.turn, position },
     });
     if (step.kind !== "created") throw new Error(step.kind);
+    expect(readGeneration(db, callId)?.digest).toBe(fingerprint(request));
+    expect(
+      db.query("SELECT 1 FROM operations WHERE instr(intent,'Private inherited')").get(),
+    ).toBeNull();
     expect(
       beginGeneration(db, { ...input, key: callId, request: { ...input.request, callId } }).kind,
     ).toBe("conflict");

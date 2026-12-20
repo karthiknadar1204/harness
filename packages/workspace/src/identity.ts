@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
+import { lstatSync, statSync } from "node:fs";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Workspace } from "./types.ts";
 
@@ -31,10 +32,13 @@ export async function outsideWorkspace(root: string, path: string) {
   return isAbsolute(location) || location.split(sep)[0] === ".." ? directory : null;
 }
 
-export async function registerWorkspace({ workspace, profile, stateDir }: Registration) {
+export function worktreeIdentity(workspace: Workspace, profile: string): string {
   const { root, kind } = workspace;
-  const marker = await stat(kind === "git" ? join(root, ".git") : root, { bigint: true });
-  const worktreeId = createHash("sha256")
+  const git = lstatSync(join(root, ".git"), { bigint: true, throwIfNoEntry: false });
+  if (kind === "git" ? !git?.isDirectory() && !git?.isFile() : git !== undefined)
+    throw new Error("Workspace changed. Start Harness again.");
+  const marker = git ?? statSync(root, { bigint: true });
+  return createHash("sha256")
     .update(
       JSON.stringify([
         profile,
@@ -46,6 +50,11 @@ export async function registerWorkspace({ workspace, profile, stateDir }: Regist
       ]),
     )
     .digest("hex");
+}
+
+export async function registerWorkspace({ workspace, profile, stateDir }: Registration) {
+  const { root } = workspace;
+  const worktreeId = worktreeIdentity(workspace, profile);
   const identity = { profile, root, worktreeId };
 
   const directory = await outsideWorkspace(root, join(stateDir, "worktrees"));

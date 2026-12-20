@@ -50,7 +50,7 @@ function verifyScope(db: Database, scope: JournalScope) {
   }
 }
 
-function readIntent(row: SavedInput) {
+export function readIntent(row: SavedInput) {
   const intent: unknown = JSON.parse(row.intent);
   if (fingerprint(intent) !== row.fingerprint) throw new Error("The saved input has changed.");
   return intent;

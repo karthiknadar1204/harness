@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -19,6 +20,7 @@ import {
   registerWorkspace,
   replaceWorkspaceFile,
   workspaceSnapshot,
+  worktreeIdentity,
 } from "../src/index.ts";
 
 const directories: string[] = [];
@@ -226,6 +228,35 @@ test("identities persist across subdirectories but stay separate for clones and 
   expect(await identify(other, "work")).not.toEqual(first);
   expect(git(clone, "status", "--porcelain")).toBe("");
   expect(readdirSync(join(stateDir, "worktrees"))).toHaveLength(3);
+});
+
+test("an open directory loses its identity when it becomes a checkout", async () => {
+  const root = tempDirectory();
+  const workspace = await discoverWorkspace(root);
+  const stateDir = tempDirectory();
+  const { worktreeId } = await registerWorkspace({ workspace, profile: "work", stateDir });
+  expect(worktreeIdentity(workspace, "work")).toBe(worktreeId);
+  git(root, "init", "-b", "main");
+  expect(() => worktreeIdentity(workspace, "work")).toThrow("Workspace changed");
+  expect(worktreeIdentity(await discoverWorkspace(root), "work")).not.toBe(worktreeId);
+});
+
+test("replacing Git metadata changes the worktree identity at the same path", async () => {
+  const root = repository();
+  const workspace = await discoverWorkspace(root);
+  const stateDir = tempDirectory();
+  const { worktreeId } = await registerWorkspace({ workspace, profile: "work", stateDir });
+  git(root, "commit", "--allow-empty", "-m", "initial");
+  expect(worktreeIdentity(workspace, "work")).toBe(worktreeId);
+  const marker = join(root, ".git");
+  const original = join(tempDirectory(), "old");
+  renameSync(marker, original);
+  expect(() => worktreeIdentity(workspace, "work")).toThrow("Workspace changed");
+  symlinkSync(original, marker);
+  expect(() => worktreeIdentity(workspace, "work")).toThrow("Workspace changed");
+  rmSync(marker);
+  git(root, "init", "-b", "main");
+  expect(worktreeIdentity(workspace, "work")).not.toBe(worktreeId);
 });
 
 test("a state directory alias cannot redirect identity files into the checkout", async () => {
