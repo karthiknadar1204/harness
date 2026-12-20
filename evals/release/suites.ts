@@ -1,4 +1,9 @@
 export const suites = [
+  {
+    name: "grading controls and provider outage",
+    files: ["evals/context/controls.test.ts"],
+    minimum: 2,
+  },
   { name: "installation and account journey", files: ["apps/api/e2e/journey.test.ts"], minimum: 1 },
   {
     name: "account isolation and concurrent operations",

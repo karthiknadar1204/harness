@@ -37,11 +37,32 @@ function measurements(rows: Trial[]) {
 }
 
 export function summarize(rows: Trial[]) {
+  assert.equal(rows.length, methods.length * tasks.length * criteria.trialsPerTask);
   const groups = methods.map((method) => {
     const group = rows.filter((row) => row.method === method);
     assert.equal(group.length, tasks.length * criteria.trialsPerTask);
     for (const task of tasks) {
       const matching = group.filter((row) => row.task === task.name);
+      assert.equal(new Set(matching.map((row) => row.tree)).size, 1);
+      assert.equal(
+        new Set(matching.map((row) => JSON.stringify(row.choices))).size,
+        criteria.trialsPerTask,
+      );
+      for (const row of matching) {
+        assert.deepEqual(row.choices.toSorted(), task.alternatives.toSorted());
+        assert(row.choices.includes(row.after));
+        assert.equal(row.seed, 42 + row.round);
+        assert.match(row.requestDigest, /^[0-9a-f]{64}$/);
+        assert(row.inputTokens > 0 && row.inputTokens <= criteria.maxInputTokens);
+        assert(row.outputTokens > 0 && row.outputTokens <= criteria.maxOutputTokens);
+        assert(row.elapsedMs >= row.providerMs && row.providerMs > 0);
+        assert(
+          typeof row.verified === "boolean" &&
+            typeof row.regressed === "boolean" &&
+            !(row.verified && row.regressed),
+        );
+        assert(Number.isFinite(row.providerCostUsd) && row.providerCostUsd >= 0);
+      }
       assert.deepEqual(
         matching.map((row) => row.round),
         Array.from({ length: criteria.trialsPerTask }, (_, i) => i),

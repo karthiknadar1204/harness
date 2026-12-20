@@ -69,8 +69,13 @@ export async function choose(
       headers: { "content-type": "application/json" },
       body,
       signal,
+    }).catch(() => {
+      throw new ProviderUnavailable("Local provider connection failed.");
     });
-    if (!response.ok) throw new ProviderUnavailable(`Inference HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new ProviderUnavailable(`Inference HTTP ${response.status}`);
+    }
     let text = "";
     for await (const event of chatEvents(response, request)) {
       if (event.type === "error") throw new ProviderUnavailable(event.code);
