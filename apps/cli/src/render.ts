@@ -63,6 +63,7 @@ Context runs save filtered excerpts, inspections and model calls in the local jo
   /memory test <id>            Propose a regression test with Code and --context
   /memory on|off               Control recall independently from learning
 
+  doctor [--json]        Check local capabilities without opening a project or signing in
   login                  Sign in through a browser
   whoami                 Check the current CLI account
   logout                 Revoke the current CLI session

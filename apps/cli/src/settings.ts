@@ -29,17 +29,20 @@ async function readSettings(path: string) {
   return settings.data;
 }
 
+export function stateDirectory() {
+  const state = process.env.XDG_STATE_HOME;
+  return join(state && isAbsolute(state) ? state : join(homedir(), ".local", "state"), "harness");
+}
+
 export async function loadSettings() {
-  const home = homedir();
-  const { XDG_CONFIG_HOME: config, XDG_STATE_HOME: state } = process.env;
-  const configHome = config && isAbsolute(config) ? config : join(home, ".config");
-  const stateHome = state && isAbsolute(state) ? state : join(home, ".local", "state");
+  const config = process.env.XDG_CONFIG_HOME;
+  const configHome = config && isAbsolute(config) ? config : join(homedir(), ".config");
   const settings = await readSettings(join(configHome, "harness", "settings.json"));
   const profile = settings.profile ?? "default";
   return {
     profile,
     configDir: join(configHome, "harness"),
     profileModel: settings.profiles?.[profile]?.model ?? null,
-    stateDir: join(stateHome, "harness"),
+    stateDir: stateDirectory(),
   };
 }

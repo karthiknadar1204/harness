@@ -1,5 +1,6 @@
 import { type Command, parseCommand } from "./args.ts";
 import { runAccountCommand } from "./commands/account.ts";
+import { doctor } from "./commands/doctor.ts";
 import { listModels } from "./commands/models.ts";
 import { runPreference } from "./commands/models-set.ts";
 import { providerCommand } from "./commands/provider.ts";
@@ -16,6 +17,7 @@ async function main(args: string[]): Promise<number> {
     return 2;
   }
 
+  if (command.kind === "doctor") return doctor(command.json);
   if (command.kind === "start") {
     const { start } = await import("./startup.ts");
     return start(

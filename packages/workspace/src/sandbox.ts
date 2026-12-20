@@ -6,6 +6,21 @@ import { docker, type Limits, localDocker, type ProcessResult, stopped } from ".
 export const sandboxImage =
   "oven/bun@sha256:3da1c52799fc527af4c5969876734cbaddbf3e49479c601cfebdb0d7cbcc61b4";
 
+export async function sandboxAvailable() {
+  try {
+    const client = localDocker();
+    if (!client) return false;
+    const result = await docker(client, ["image", "inspect", "--format={{.Id}}", sandboxImage], {
+      timeoutMs: 2000,
+      maxOutputBytes: 4096,
+      signal: new AbortController().signal,
+    });
+    return result.exitCode === 0 && /^sha256:[a-f0-9]{64}$/.test(result.stdout.trim());
+  } catch {
+    return false;
+  }
+}
+
 type InputFile = { path: string; text: string };
 type SandboxRequest = Limits & { command: string; args: string[]; files: InputFile[] };
 

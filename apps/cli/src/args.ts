@@ -46,6 +46,7 @@ export type Command =
   | ExecCommand
   | { kind: "help" }
   | { kind: "version" }
+  | { kind: "doctor"; json: boolean }
   | { kind: "account"; action: AccountAction }
   | { kind: "provider"; action: ProviderAction }
   | {
@@ -256,6 +257,12 @@ function parseExec(args: string[]): Command {
 }
 
 export function parseCommand(args: string[]): Command {
+  if (args[0] === "doctor") {
+    if (args.length === 2 && (args[1] === "--help" || args[1] === "-h")) return { kind: "help" };
+    if (args.length > 2 || (args.length === 2 && args[1] !== "--json"))
+      throw new Error("Use harness doctor [--json].");
+    return { kind: "doctor", json: args[1] === "--json" };
+  }
   if (args[0] === "exec") return parseExec(args.slice(1));
   if (args[0] === "provider") return parseProvider(args.slice(1));
   if (args[0] === "models") return parseModels(args.slice(1));
