@@ -29,8 +29,9 @@ export function gitCommand(root: string, args: string[]) {
   };
 }
 
-async function git(root: string, ...args: string[]) {
-  const child = Bun.spawn(gitCommand(root, args));
+async function git(root: string, signal: AbortSignal | null, ...args: string[]) {
+  signal?.throwIfAborted();
+  const child = Bun.spawn({ ...gitCommand(root, args), ...(signal ? { signal } : {}) });
   const [code, output, errors] = await Promise.all([
     child.exited,
     child.stdout.text(),
@@ -98,17 +99,57 @@ export function checkoutVersion(root: string) {
   return hash.digest("hex");
 }
 
+async function verifiedCheckout(root: string, signal: AbortSignal | null) {
+  const checkout = await git(root, signal, "rev-parse", "--show-toplevel");
+  if (checkout?.replace(/\r?\n$/, "") !== root) return false;
+  const keys = await git(
+    root,
+    signal,
+    "config",
+    "--no-includes",
+    "--null",
+    "--name-only",
+    "--list",
+  );
+  return safeStatusConfig(keys);
+}
+
+export async function getChangedPaths(root: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  try {
+    const marker = lstatSync(join(root, ".git"), { throwIfNoEntry: false });
+    if (!marker?.isDirectory() && !marker?.isFile()) return [];
+    if (!(await verifiedCheckout(root, signal))) return [];
+    const status = await git(
+      root,
+      signal,
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--no-renames",
+      "--ignore-submodules=all",
+      "--untracked-files=all",
+    );
+    signal.throwIfAborted();
+    if (!status?.endsWith("\0")) return [];
+    return status.split("\0", 256).flatMap((entry) => {
+      if (entry[2] !== " " || entry[1] === "D" || entry.includes("\uFFFD")) return [];
+      return [entry.slice(3)];
+    });
+  } catch {
+    signal.throwIfAborted();
+    return [];
+  }
+}
+
 export async function getGitStatus(workspace: Workspace): Promise<GitStatus> {
   if (workspace.kind !== "git") return { kind: "unknown" };
   const { root } = workspace;
   try {
-    const checkout = await git(root, "rev-parse", "--show-toplevel");
-    if (checkout?.replace(/\r?\n$/, "") !== root) return { kind: "unknown" };
-
-    const keys = await git(root, "config", "--no-includes", "--null", "--name-only", "--list");
-    if (!safeStatusConfig(keys)) return { kind: "unknown" };
+    if (!(await verifiedCheckout(root, null))) return { kind: "unknown" };
     const output = await git(
       root,
+      null,
       "status",
       "--porcelain=v2",
       "--branch",

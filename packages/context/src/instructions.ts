@@ -1,9 +1,11 @@
-import { isAbsolute, join, relative } from "node:path";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import type { GenerationRequest } from "@repo/contracts/generations";
 import { checkFile, filterSecrets } from "@repo/policy";
-import { type Inspection, type ToolWorkspace, visiblePath } from "@repo/tools";
-import { readWorkspaceFile } from "@repo/workspace";
+import { type Inspection, source, type ToolWorkspace } from "@repo/tools";
+import { instructionPaths, readWorkspaceFile } from "@repo/workspace";
 import type { Item } from "./budget.ts";
+import { readableTarget } from "./scope.ts";
 
 const modes = {
   ask: "Ask mode. Explain the behavior and its cause in plain language.",
@@ -60,33 +62,77 @@ export function instructions(
   return { source: "system", role: "system", content };
 }
 
-function readGuidance({ root, protectedRoots }: ToolWorkspace, source: string): Item | null {
+function readGuidance(workspace: ToolWorkspace, path: string): Item | null {
   try {
-    const rules = checkFile(root, source, protectedRoots);
-    const { text } = readWorkspaceFile(root, source, 8192);
-    if (!text.trim() || rules !== checkFile(root, source, protectedRoots)) return null;
+    const text = source(workspace, path).lines.join("\n");
+    if (!text.trim() || Buffer.byteLength(text) > 8192) return null;
     return {
-      source,
+      source: path,
       role: "user",
-      content: JSON.stringify({ source, projectGuidance: filterSecrets(text) }),
+      content: JSON.stringify({ source: path, projectGuidance: text }),
     };
   } catch {
     return null;
   }
 }
 
-export function projectGuidance(workspace: ToolWorkspace, cwd: string): Item[] {
-  const { root } = workspace;
-  const folder = relative(root, cwd);
-  if (!isAbsolute(cwd) || isAbsolute(folder) || folder === ".." || folder.startsWith("../"))
-    throw new Error("Working directory is outside the workspace.");
-  const parts = folder ? folder.split("/") : [];
+function skillDescription({ root, protectedRoots }: ToolWorkspace, name: string): Item | null {
+  const path = `.agents/skills/${name}/SKILL.md`;
+  try {
+    const rules = checkFile(root, path, protectedRoots);
+    const { text } = readWorkspaceFile(root, path, 65536);
+    if (rules !== checkFile(root, path, protectedRoots)) return null;
+    for (const folder of [".agents", ".agents/skills", `.agents/skills/${name}`]) {
+      if (lstatSync(join(root, folder, ".git"), { throwIfNoEntry: false })) return null;
+    }
+    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text.slice(0, 4096))?.[1];
+    if (!header) return null;
+    const data: unknown = Bun.YAML.parse(header);
+    if (
+      !data ||
+      typeof data !== "object" ||
+      !("name" in data) ||
+      data.name !== name ||
+      !("description" in data) ||
+      typeof data.description !== "string" ||
+      ("user-invocable" in data && data["user-invocable"] === false)
+    )
+      return null;
+    const description = filterSecrets(data.description).trim();
+    if (!description || Buffer.byteLength(description) > 1024) return null;
+    return {
+      source: `skill ${name}`,
+      role: "user",
+      content: JSON.stringify({ skill: name, description }),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function projectGuidance(
+  workspace: ToolWorkspace,
+  cwd: string,
+  targets: readonly string[],
+  prompt: string,
+): Item[] {
+  const selected = [...new Set(targets)]
+    .slice(0, 16)
+    .filter((path) => readableTarget(workspace, path));
   const result: Item[] = [];
-  for (let depth = 0; depth <= Math.min(parts.length, 31); depth++) {
-    const source = join(...parts.slice(0, depth), "AGENTS.md");
-    if (!visiblePath(source)) break;
-    const item = readGuidance(workspace, source);
+  for (const path of instructionPaths(workspace.root, cwd, selected)) {
+    const item = readGuidance(workspace, path);
     if (item) result.push(item);
+  }
+  const skills = new Set<string>();
+  for (const [, name] of filterSecrets(prompt).matchAll(
+    /(?:^|\s)\$([a-z0-9][a-z0-9-]{0,63})(?=[.,!?]?(?:\s|$))/g,
+  )) {
+    if (!name || skills.has(name)) continue;
+    skills.add(name);
+    const item = skillDescription(workspace, name);
+    if (item) result.push(item);
+    if (skills.size >= 4) break;
   }
   return result;
 }

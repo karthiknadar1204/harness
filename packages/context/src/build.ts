@@ -151,7 +151,8 @@ export async function buildContext(input: ContextInput) {
     };
     if (reserve(item)) guidance.push(item);
   }
-  for (const item of projectGuidance(workspace, cwd).reverse()) {
+  const targets = actions.flatMap(({ result }) => result.files.map(({ path }) => path));
+  for (const item of projectGuidance(workspace, cwd, targets, user.content).reverse()) {
     if (reserve(item)) guidance.unshift(item);
   }
   for (let index = actions.length - 2; index >= 0; index--) {
