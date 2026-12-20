@@ -16,6 +16,7 @@ import artifacts from "../migrations/0009.sql" with { type: "text" };
 import history from "../migrations/0010.sql" with { type: "text" };
 import summaries from "../migrations/0011.sql" with { type: "text" };
 import learning from "../migrations/0012.sql" with { type: "text" };
+import assessment from "../migrations/0013.sql" with { type: "text" };
 import { markExpired } from "./recover.ts";
 import { immediate } from "./transaction.ts";
 
@@ -109,7 +110,7 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
   if (version === 0) {
     db.exec(initial);
     db.run("INSERT INTO journal_scope (id, digest, kind) VALUES (1, ?, ?)", [digest, kind]);
-  } else if (version === undefined || version < 1 || version > 12) {
+  } else if (version === undefined || version < 1 || version > 13) {
     throw new Error("Unsupported journal version. Check your Harness installation.");
   }
   const row = db
@@ -129,9 +130,10 @@ function migrate(db: Database, digest: string, kind: JournalScope["kind"]) {
   if (version < 9) db.exec(artifacts);
   if (version < 10) db.exec(history);
   if (version < 11) db.exec(summaries);
-  if (version < 12) {
-    db.exec(learning);
-    db.exec("PRAGMA user_version = 12");
+  if (version < 12) db.exec(learning);
+  if (version < 13) {
+    db.exec(assessment);
+    db.exec("PRAGMA user_version = 13");
   }
 }
 
