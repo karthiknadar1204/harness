@@ -145,7 +145,7 @@ test("a v6 conversation upgrades with durable per-file checkpoints and no cross-
   commitCommand(old, code);
   const state = readCommandState(old);
   old.exec(
-    "DROP TABLE context_summaries; DROP INDEX summary_candidates; DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE edit_results; DROP TABLE edit_actions; PRAGMA user_version=6",
+    "DROP TABLE memory_revisions; DROP TABLE memory_topics; DROP TABLE learning_jobs; DROP TABLE learning_settings; DROP TABLE context_summaries; DROP INDEX summary_candidates; DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE edit_results; DROP TABLE edit_actions; PRAGMA user_version=6",
   );
   old.close();
   const db = await openJournal(settings);
@@ -242,7 +242,7 @@ test("v7 approvals and applied receipts survive migration, and a skipped undo ca
   const state = readCommandState(old);
   const { conversationId } = state;
   old.exec(
-    "DROP TABLE context_summaries; DROP INDEX summary_candidates; DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE tool_decisions; ALTER TABLE edit_results DROP COLUMN outcome; PRAGMA user_version=7",
+    "DROP TABLE memory_revisions; DROP TABLE memory_topics; DROP TABLE learning_jobs; DROP TABLE learning_settings; DROP TABLE context_summaries; DROP INDEX summary_candidates; DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; DROP TABLE verification_reports; DROP TABLE process_runs; DROP TABLE tool_decisions; ALTER TABLE edit_results DROP COLUMN outcome; PRAGMA user_version=7",
   );
   old.exec(decisions);
   const approval = {
@@ -649,7 +649,7 @@ test("v8 upgrades retain approved edits and keep subsequent verification reports
     writeFileSync(join(settings.root, "first.ts"), "first.ts"),
   );
   old.exec(
-    "DROP TABLE context_summaries; DROP INDEX summary_candidates; DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; DROP TABLE verification_reports; DROP TABLE process_runs; PRAGMA user_version=8",
+    "DROP TABLE memory_revisions; DROP TABLE memory_topics; DROP TABLE learning_jobs; DROP TABLE learning_settings; DROP TABLE context_summaries; DROP INDEX summary_candidates; DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; DROP TABLE verification_reports; DROP TABLE process_runs; PRAGMA user_version=8",
   );
   old.close();
   using db = await openJournal(settings);
@@ -678,7 +678,7 @@ test("a v9 upgrade restores inactive checkpoints and refuses stale or corrupt se
   commitCommand(old, next);
   const current = readCommandState(old);
   old.exec(
-    "DROP TABLE context_summaries; DROP INDEX summary_candidates; DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; PRAGMA user_version=9",
+    "DROP TABLE memory_revisions; DROP TABLE memory_topics; DROP TABLE learning_jobs; DROP TABLE learning_settings; DROP TABLE context_summaries; DROP INDEX summary_candidates; DROP TABLE erased_requests; DROP TABLE pending_reviews; DROP TABLE conversation_entries; DROP TABLE conversation_branches; DROP TABLE conversation_states; PRAGMA user_version=9",
   );
   old.close();
   using db = await openJournal(settings);

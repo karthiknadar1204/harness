@@ -22,7 +22,7 @@ export {
   recordContextStep,
 } from "./context.ts";
 export { repairEvidence } from "./continuity.ts";
-export { type AccountScope, openAccountJournal, openJournal } from "./db.ts";
+export { type AccountScope, openAccountJournal, openJournal, requireScope } from "./db.ts";
 export { recordDecision, type ToolDecision } from "./decisions.ts";
 export { listEvents } from "./events.ts";
 export { conversationExport, type ExportFormat } from "./export.ts";
@@ -37,6 +37,7 @@ export {
   acknowledgePreference,
   discardRejectedPreference,
   getReceipt,
+  readIntent,
   readPending,
   reservePreference,
   reserveStep,
@@ -73,6 +74,7 @@ export {
   type SummaryScope,
   summaryState,
 } from "./summaries.ts";
+export { immediate, readTransaction } from "./transaction.ts";
 export type { HistoryEntry } from "./transcript.ts";
 export {
   appendGeneration,

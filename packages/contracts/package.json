@@ -10,7 +10,8 @@
     "./operations": "./src/operations.ts",
     "./models": "./src/models.ts",
     "./preferences": "./src/preferences.ts",
-    "./generations": "./src/generations.ts"
+    "./generations": "./src/generations.ts",
+    "./learning": "./src/learning.ts"
   },
   "scripts": {
     "lint": "biome check .",
