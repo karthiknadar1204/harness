@@ -166,6 +166,20 @@ async function writeHistory(t: ReturnType<typeof terminalFixture>) {
   record("managed-c", "managed", null, "learning");
 }
 
+test("a custom request ID resembling a review stays in coding usage", async () => {
+  using t = terminalFixture();
+  using history = await historyFixture(t);
+  const { db, conversationId, record } = history;
+  const key = `review-${"a".repeat(64)}`;
+  const command = parseCommand(["exec", "--request-id", key, "Explain this function."]);
+  if (command.kind !== "exec") throw new Error("Expected exec command.");
+  record(command.requestId, "managed", "0.01");
+  const { catalogue } = await readCatalogue(join(t.home, "cache"));
+  const text = await usageReport(db, conversationId, catalogue, null, AbortSignal.timeout(15000));
+  expect(text).toContain("answer · succeeded · coding");
+  expect(text).not.toContain("learning");
+});
+
 test("managed rejections after start remain eligible for zero-cost receipts", async () => {
   using t = terminalFixture();
   using history = await historyFixture(t);

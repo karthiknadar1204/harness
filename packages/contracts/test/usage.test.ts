@@ -18,9 +18,19 @@ test("usage filters round trip without accepting owner overrides", () => {
   expect(usageFilterSchema.safeParse({ ...input, userId: "foreign" }).success).toBe(false);
 });
 
-test("historical request keys identify reviews and delegated calls", () => {
+test("historical reviews require their system and user messages alongside the review key", () => {
   const hash = "a".repeat(64);
-  expect(usagePurpose(`review-${hash}`, "answer")).toBe("learning");
+  const key = `review-${hash}`;
+  const review = [{ role: "system" }, { role: "user" }] as const;
+  expect(usagePurpose(key, "answer", review)).toBe("learning");
+  expect(usagePurpose(key, "answer", [{ role: "user" }])).toBe("coding");
+  expect(usagePurpose(key, "answer")).toBe("coding");
+  expect(usagePurpose(key, "plan", review)).toBe("plan");
+  expect(usagePurpose("ordinary", "answer", review)).toBe("coding");
+});
+
+test("historical delegated calls require a context request and delegation key", () => {
+  const hash = "a".repeat(64);
   expect(usagePurpose(`delegate-${hash}`, "context")).toBe("delegation");
   expect(usagePurpose("summary-fix", "answer")).toBe("coding");
   expect(usagePurpose(`delegate-${hash}`, "answer")).toBe("coding");

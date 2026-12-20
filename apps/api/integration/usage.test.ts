@@ -46,17 +46,21 @@ async function reserve(
   userId: string,
   key: string,
   modelId: string,
-  activity: UsagePurpose,
+  activity: UsagePurpose | undefined,
   at: string,
+  system?: string,
 ) {
   const request = generationRequestSchema.parse({
     callId: key,
     modelId,
-    activity,
+    ...(activity ? { activity } : {}),
     mode: "ask",
     purpose: "answer",
     tools: false,
-    messages: [{ role: "user", content: "sensitive prompt" }],
+    messages: [
+      ...(system ? [{ role: "system", content: system }] : []),
+      { role: "user", content: "sensitive prompt" },
+    ],
     maxOutputTokens: 128,
   });
   const result = await reserveGeneration(db, {
@@ -88,6 +92,24 @@ async function reserve(
     },
   };
 }
+
+test("a custom request ID resembling a review stays in coding usage", async () => {
+  const { user, headers } = await signIn("usage-custom-id");
+  const key = `review-${"a".repeat(64)}`;
+  const legacy = `review-${"b".repeat(64)}`;
+  const at = "2024-02-29T12:00:00Z";
+  const prompt = await reserve(user.id, key, model, undefined, at);
+  const lesson = await reserve(user.id, "lesson", model, "learning", at);
+  const review = await reserve(user.id, legacy, model, undefined, at, "Assess the lesson.");
+  for (const call of [prompt, lesson, review]) await call.finish(receipt);
+  const coding = await report(headers, `${period}&purpose=coding`);
+  const learning = await report(headers, `${period}&purpose=learning`);
+  expect(coding.recent.map((row) => row.callId)).toEqual([prompt.charge.callId]);
+  expect(learning.recent.map((row) => row.callId).sort()).toEqual([
+    lesson.charge.callId,
+    review.charge.callId,
+  ]);
+});
 
 test("filters require a session and reject malformed or ambiguous ranges and owner overrides", async () => {
   expect((await fetch(endpoint)).status).toBe(401);

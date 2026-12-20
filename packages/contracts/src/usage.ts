@@ -4,9 +4,20 @@ import { modelIdSchema, operationKeySchema, statusSchema } from "./identifiers.t
 export const usagePurposeSchema = z.enum(["coding", "plan", "summary", "learning", "delegation"]);
 export type UsagePurpose = z.infer<typeof usagePurposeSchema>;
 
-export function usagePurpose(callId: string, purpose: string): UsagePurpose {
+export function usagePurpose(
+  callId: string,
+  purpose: string,
+  messages?: readonly { role: string }[],
+): UsagePurpose {
   if (purpose === "context" && /^delegate-[0-9a-f]{64}$/.test(callId)) return "delegation";
-  if (purpose === "answer" && /^review-[0-9a-f]{64}$/.test(callId)) return "learning";
+  if (
+    purpose === "answer" &&
+    messages?.length === 2 &&
+    messages[0]?.role === "system" &&
+    messages[1]?.role === "user" &&
+    /^review-[0-9a-f]{64}$/.test(callId)
+  )
+    return "learning";
   return purpose === "plan" ? "plan" : "coding";
 }
 

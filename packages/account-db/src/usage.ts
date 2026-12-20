@@ -134,7 +134,7 @@ export async function reserveGeneration(
       operationId,
       modelId,
       purpose,
-      activity: request.activity ?? usagePurpose(callId, purpose),
+      activity: request.activity ?? usagePurpose(callId, purpose, request.messages),
       mode,
       maxOutputTokens,
       pricing,
