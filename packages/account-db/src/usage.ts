@@ -43,7 +43,7 @@ export async function getGenerationDigest(db: AccountDatabase, ref: GenerationRe
   return record?.digest ?? null;
 }
 
-function statuses(db: AccountDatabase | Transaction) {
+export function generationStatuses(db: AccountDatabase | Transaction) {
   return db
     .select({
       callId: operations.key,
@@ -65,12 +65,12 @@ function statuses(db: AccountDatabase | Transaction) {
 }
 
 export async function getGeneration(db: AccountDatabase | Transaction, ref: GenerationRef) {
-  const [row] = await statuses(db).where(generationFilter(ref));
+  const [row] = await generationStatuses(db).where(generationFilter(ref));
   return row ? generationStatusSchema.parse(row) : null;
 }
 
 export async function listUsage(db: AccountDatabase, userId: string) {
-  const rows = await statuses(db)
+  const rows = await generationStatuses(db)
     .where(and(eq(operations.userId, userId), eq(operations.kind, "model-call")))
     .orderBy(desc(operations.createdAt), desc(operations.id))
     .limit(1000);

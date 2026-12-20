@@ -1,5 +1,5 @@
 import type { AccountDatabase } from "@repo/account-db";
-import { getGeneration, getGenerationDigest, listUsage } from "@repo/account-db/usage";
+import { getGeneration, getGenerationDigest } from "@repo/account-db/usage";
 import type { Auth } from "@repo/auth";
 import { operationKeySchema } from "@repo/contracts/operations";
 import { Hono } from "hono";
@@ -8,6 +8,7 @@ import { sameOrigin } from "../middleware/same-origin.ts";
 import type { ManagedGateway } from "../services/gateway.ts";
 import type { GenerationStreams } from "../services/live-generations.ts";
 import { generationSettlement } from "../services/settlement.ts";
+import { usageRoutes } from "./usage.ts";
 
 export function generationStatusRoutes(
   auth: Auth,
@@ -18,16 +19,7 @@ export function generationStatusRoutes(
   const routes = new Hono();
   const reconcile = generationSettlement(db, gateway);
   const base = "/generations/:callId";
-  routes.get("/usage", requireUser(auth), async (c) => {
-    const userId = c.var.user.id;
-    const generations = await listUsage(db, userId);
-    const pending = generations
-      .filter((row) => row.generationId && row.status !== "running" && row.usage?.costUsd == null)
-      .slice(0, 4);
-    const updated = await Promise.all(pending.map((row) => reconcile(userId, row)));
-    const changes = new Map(updated.map((row) => [row.callId, row]));
-    return c.json({ generations: generations.map((row) => changes.get(row.callId) ?? row) });
-  });
+  routes.route("/", usageRoutes(auth, db, reconcile));
   const user = requireUser(auth);
   async function lookup(userId: string, rawId: string, digest: string | undefined) {
     const id = operationKeySchema.safeParse(rawId);
