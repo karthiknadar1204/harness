@@ -1,5 +1,6 @@
 import { lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fingerprint } from "@repo/contracts/operations";
 import { filterSecrets } from "@repo/policy";
 import { workspaceIdentity } from "@repo/workspace";
 import { snapshot, type ToolWorkspace } from "./workspace.ts";
@@ -53,11 +54,21 @@ export function visiblePath(path: string) {
   );
 }
 
-export function source(workspace: ToolWorkspace, path: string) {
+function checkedFile(workspace: ToolWorkspace, path: string) {
   if (!visiblePath(path)) throw new Error("Invalid path.");
   const file = snapshot(workspace, path);
   requireProjectDirectory(workspace.root, dirname(path));
-  return filteredSource(file);
+  return file;
+}
+
+export function source(workspace: ToolWorkspace, path: string) {
+  return filteredSource(checkedFile(workspace, path));
+}
+
+export function sourceStatus(workspace: ToolWorkspace, path: string) {
+  const file = checkedFile(workspace, path);
+  const { version } = filteredSource(file);
+  return { version, contentHash: fingerprint(file.text) };
 }
 
 export function requireProjectDirectory(root: string, path: string) {

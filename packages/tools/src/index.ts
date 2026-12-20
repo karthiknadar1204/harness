@@ -5,6 +5,7 @@ export {
   type Evidence,
   type InspectionResult,
   source,
+  sourceStatus,
   verifyEvidence,
   visiblePath,
 } from "./evidence.ts";

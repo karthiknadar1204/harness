@@ -179,36 +179,49 @@ export function finishContext(db: Database, turn: Attempt, result: ContextResult
   });
 }
 
-type Scope = { conversationId: string; connection: string; destination: string };
+type Scope = {
+  conversationId: string;
+  connection: string;
+  destination: string;
+  projectVersion?: string;
+};
 export function contextHistory(db: Database, scope: Scope) {
   const rows = db
-    .query<Saved & { prompt: string; approved_at: number | null }, [string, string, string]>(`
+    .query<
+      Saved & { operation_id: string; prompt: string; approved_at: number | null },
+      [string, string, string, string | null]
+    >(`
  WITH visible AS (
- SELECT prompt,result,result_digest,approved_at,created_at,rowid AS position
+ SELECT operation_id,prompt,result,result_digest,approved_at,created_at,rowid AS position
  FROM context_runs WHERE conversation_id=?1 AND connection=?2 AND destination=?3
  UNION ALL
- SELECT c.prompt,c.result,c.result_digest,NULL,c.created_at,c.rowid
+ SELECT c.operation_id,c.prompt,c.result,c.result_digest,NULL,c.created_at,c.rowid
  FROM conversation_entries e JOIN context_runs c
    ON c.operation_id=substr(e.entry_id,8) AND c.conversation_id=e.source_id
  WHERE e.conversation_id=?1 AND e.entry_id LIKE 'answer-%' AND c.connection=?2 AND c.destination=?3
    AND EXISTS (SELECT 1 FROM conversation_entries t WHERE t.conversation_id=?1
      AND t.source_id=e.source_id AND t.entry_id='turn-'||c.operation_id)
  ), history AS (
- SELECT prompt,result,result_digest,approved_at,
+ SELECT operation_id,prompt,result,result_digest,approved_at,
  row_number() OVER(ORDER BY created_at DESC,position DESC) AS recency,
  row_number() OVER(ORDER BY approved_at DESC,position DESC) AS approval
- FROM visible WHERE result IS NOT NULL AND json_extract(result,'$.reason')='complete')
- SELECT prompt,result,result_digest,CASE WHEN approval=1 THEN approved_at END AS approved_at
+ FROM visible WHERE result IS NOT NULL AND json_extract(result,'$.reason')='complete'
+ AND (?4 IS NULL OR json_extract(result,'$.projectVersion')=?4))
+ SELECT operation_id,prompt,result,result_digest,CASE WHEN approval=1 THEN approved_at END AS approved_at
  FROM history WHERE recency<=6 OR (approval=1 AND approved_at IS NOT NULL) ORDER BY recency`)
-    .all(scope.conversationId, scope.connection, scope.destination);
+    .all(scope.conversationId, scope.connection, scope.destination, scope.projectVersion ?? null);
   return rows
     .map((row) => {
       const answer = parseResult(row);
-      const text = answer?.events.find((e) => e.type === "text");
+      const text = answer?.events
+        .filter((e) => e.type === "text")
+        .map((e) => e.text)
+        .join("");
       return {
+        id: `turn-${row.operation_id}`,
         user: row.prompt,
         projectVersion: answer?.projectVersion,
-        assistant: text?.text ?? "",
+        assistant: text ?? "",
         files: answer?.files ?? [],
         approved: row.approved_at !== null,
       };
@@ -246,11 +259,13 @@ export function lastContext(db: Database, conversationId: string) {
         operation_id: string;
         request_key: string;
         mode: string;
+        connection: string;
+        destination: string;
         approved_at: number | null;
       },
       [string]
     >(`
- SELECT operation_id,request_key,mode,result,result_digest,approved_at FROM context_runs WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1`)
+ SELECT operation_id,request_key,mode,connection,destination,result,result_digest,approved_at FROM context_runs WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1`)
     .get(conversationId);
   if (!row) return null;
   const steps = db
@@ -266,6 +281,8 @@ export function lastContext(db: Database, conversationId: string) {
   return {
     id: row.operation_id,
     key: row.request_key,
+    connection: row.connection,
+    destination: row.destination,
     mode: row.mode,
     approved: row.approved_at !== null,
     result: parseResult(row),

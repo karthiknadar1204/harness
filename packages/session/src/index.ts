@@ -71,6 +71,7 @@ export {
   readSummary,
   type SummaryRecord,
   type SummaryScope,
+  summaryState,
 } from "./summaries.ts";
 export type { HistoryEntry } from "./transcript.ts";
 export {

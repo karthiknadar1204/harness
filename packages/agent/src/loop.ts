@@ -3,6 +3,7 @@ import {
   buildContext,
   type ContextInput,
   ContextLimitError,
+  inputAllowance,
   type ProjectRetrieval,
   requestLimits,
 } from "@repo/context";
@@ -19,13 +20,13 @@ import {
   type Attempt,
   beginContext,
   type ContextResult,
-  contextHistory,
   finishContext,
   historyRecord,
   recordContextStep,
 } from "@repo/session";
 import { inspectWorkspace, type ToolWorkspace, verifyEvidence } from "@repo/tools";
 import { ProjectChanged, projectVersion } from "@repo/workspace";
+import { prepareHistory } from "./continuity.ts";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseManagedResponse, parseResponse, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
@@ -164,10 +165,18 @@ async function inspectTurn(
   if (!capacity) return stop(key, "unavailable", "unknown model limits");
   const { contextWindow, outputTokens } = capacity;
   const retrieval = await input.retrieval.map(cwd, question.prompt, signal);
-  const previous = contextHistory(db, {
-    conversationId,
-    destination,
-    connection: provider.kind,
+  const historyForStep = prepareHistory({
+    db,
+    workspace,
+    activeTurnId: turn.id,
+    scope: {
+      conversationId,
+      destination,
+      connection: provider.kind,
+      projectVersion: retrieval.version,
+    },
+    inputLimit: inputAllowance(contextWindow, outputTokens, 0).inputLimit,
+    explicitPage: Boolean(question.reference),
   });
   const actions: ContextInput["actions"] = [];
   const reopen = reopenMissing();
@@ -179,12 +188,7 @@ async function inspectTurn(
   const repeated = repeatedActions();
   for (let position = 1; budget.steps < limits.steps; position++) {
     signal.throwIfAborted();
-    const history = previous.filter(
-      (entry) =>
-        (!entry.projectVersion || entry.projectVersion === retrieval.version) &&
-        entry.files.every((file) => verifyEvidence(workspace, file)),
-    );
-    const plan = history.findLast((entry) => entry.approved)?.assistant ?? null;
+    const { omissions, ...prior } = historyForStep();
     const final = answerOnly || budget.steps + 1 === limits.steps;
     const format =
       provider.kind === "managed"
@@ -209,10 +213,9 @@ async function inspectTurn(
       cwd,
       mode,
       ...question,
-      history,
+      ...prior,
       ...(format ? { format } : {}),
       ...(correction ? { correction } : {}),
-      plan,
       actions,
       contextWindow,
       schemaTokens: overhead,
@@ -348,7 +351,7 @@ async function inspectTurn(
         callId,
         modelId,
         budget: report,
-        decisions,
+        decisions: [...omissions, ...decisions],
         manifest,
         actions: batch,
         candidates,

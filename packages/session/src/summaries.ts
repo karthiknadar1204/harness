@@ -100,9 +100,13 @@ export function readSummary(db: Database, scope: SummaryScope): SummaryRecord | 
 }
 
 export function eligibleSummaryCount(db: Database, scope: SummaryScope) {
+  return summaryState(db, scope).eligible;
+}
+
+export function summaryState(db: Database, scope: SummaryScope) {
   return readTransaction(db, () => {
-    const { sources, count } = snapshot(db, scope);
-    return sources.length - count;
+    const { sources, count, previous } = snapshot(db, scope);
+    return { eligible: sources.length - count, previous };
   });
 }
 
