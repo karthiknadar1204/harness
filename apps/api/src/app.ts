@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { accountRoutes } from "./routes/account.ts";
 import { deviceRoutes } from "./routes/devices.ts";
 import { generationRoutes } from "./routes/generations.ts";
+import { historyRoutes } from "./routes/history.ts";
 import { modelPreferenceRoutes } from "./routes/model-preferences.ts";
 import { modelRoutes } from "./routes/models.ts";
 import { operationRoutes } from "./routes/operations.ts";
@@ -30,7 +31,7 @@ export function createApp({
   app.get("/ready", async (c) => {
     try {
       await db.$client.query(
-        "SELECT generations.activity, generations.receipt_checked_at, generation_charges.reconciled FROM device_code, operations, operation_attempts, model_preferences, generations, generation_charges LIMIT 0",
+        "SELECT generations.activity, generations.receipt_checked_at, generation_charges.reconciled FROM device_code, operations, operation_attempts, model_preferences, generations, generation_charges, history_transcripts, history_messages LIMIT 0",
       );
       return c.json({ status: "ready" });
     } catch {
@@ -47,6 +48,7 @@ export function createApp({
   app.route("/api", operationRoutes(auth, db));
   const directory = createModelDirectory(models);
   app.route("/v1", deviceRoutes(auth, db));
+  app.route("/v1/history", historyRoutes(auth, db));
   app.route("/v1", modelRoutes(auth, directory));
   app.route("/v1", modelPreferenceRoutes(auth, db, directory));
   app.route("/v1", generationRoutes(auth, db, directory, generation));

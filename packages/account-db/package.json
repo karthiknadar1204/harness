@@ -10,6 +10,7 @@
     "./usage": "./src/usage.ts",
     "./usage-report": "./src/queries/usage.ts",
     "./devices": "./src/queries/devices.ts",
+    "./history": "./src/queries/history.ts",
     "./operations": "./src/operations.ts",
     "./model-preferences": "./src/model-preferences.ts"
   },
