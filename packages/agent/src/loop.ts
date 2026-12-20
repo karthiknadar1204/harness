@@ -36,6 +36,7 @@ import { delegate, delegateRequest } from "./delegate.ts";
 import { type InferenceBudget, limits, reserveCost, totalUsage } from "./limits.ts";
 import { parseInspection, verifiedAnswer } from "./modes/ask.ts";
 import { verifyProposal } from "./modes/code.ts";
+import { missingPlanReads } from "./modes/plan.ts";
 import {
   regressionEdit,
   regressionLesson,
@@ -404,7 +405,17 @@ async function inspectTurn(
             : edits.length
               ? "Check references and each before against the original read ranges. Use exact unique nonoverlapping text without path or line prefixes. Read missing ranges first."
               : "The previous citation was outside observed ranges. Use read actions for missing ranges before submitting an answer.";
-          continue;
+          if (mode !== "plan" || final) continue;
+          const missing = missingPlanReads(
+            response.references,
+            candidates,
+            evidence,
+            limits.actions - budget.actions,
+          );
+          if (!missing.length) continue;
+          correction =
+            "Check the fresh reads. Cite only the actual line ranges in result.ranges this turn. Never cite the requested read limit or copy references from history.";
+          decision = { actions: missing };
         }
       }
       if (answerOnly) return stop(key, "repeated", "repeated action");

@@ -12,6 +12,7 @@ import {
   verifiedAnswer,
 } from "../src/modes/ask.ts";
 import { verifyProposal } from "../src/modes/code.ts";
+import { missingPlanReads } from "../src/modes/plan.ts";
 
 const reference = { path: "src/total.ts", start: 2, end: 3 };
 const answer = "The total includes the fixed shipping charge.";
@@ -201,6 +202,46 @@ test("a proposal needs a current read of every target and leaves the checkout un
   expect(readFileSync(f.path, "utf8")).toBe(original);
   writeFileSync(f.path, original.replace("499", "500"));
   expect(apply).toThrow();
+});
+
+test("plan retries read missing mapped files and require the actual returned ranges", async () => {
+  using f = fixture();
+  const cart = { path: "src/cart.ts", start: 1, end: 200 };
+  const testFile = { path: "cart.test.ts", start: 1, end: 200 };
+  writeFileSync(join(f.workspace.root, cart.path), "export const cart = [];\n");
+  writeFileSync(join(f.workspace.root, testFile.path), "import './src/cart';\n");
+  const candidates = [reference.path, cart.path, testFile.path];
+  const { files } = await f.read();
+  const proposal = { answer: plan, references: [reference, cart, testFile] };
+  expect(() => verifiedAnswer(f.workspace, proposal, files)).toThrow();
+  const references = [...proposal.references, cart, { ...cart, path: "unmapped.ts" }];
+  expect(missingPlanReads(references, candidates, files, 0)).toEqual([]);
+  expect(missingPlanReads(references, candidates, files, 1)).toHaveLength(1);
+  const batch = Array.from({ length: 5 }, (_, i) => ({ ...cart, path: `item-${i}.ts` }));
+  expect(
+    missingPlanReads(
+      batch,
+      batch.map((file) => file.path),
+      files,
+      8,
+    ),
+  ).toHaveLength(4);
+  const reads = missingPlanReads(references, candidates, files, 8);
+  expect(reads).toEqual([
+    { tool: "read", ...cart },
+    { tool: "read", ...testFile },
+  ]);
+  for (const read of reads) {
+    const result = await inspectWorkspace(f.workspace, read, AbortSignal.timeout(2000));
+    files.push(...result.files);
+  }
+  expect(missingPlanReads(references, candidates, files, 8)).toEqual([]);
+  expect(() => verifiedAnswer(f.workspace, proposal, files)).toThrow();
+  const revised = {
+    answer: plan,
+    references: [reference, { ...cart, end: 1 }, { ...testFile, end: 1 }],
+  };
+  expect(verifiedAnswer(f.workspace, revised, files).files).toHaveLength(3);
 });
 
 test("managed plans require all four sections and use only verified references", async () => {
