@@ -119,56 +119,63 @@ test("an offline refresh fails cleanly and leaves the current catalogue readable
   expect(listing.models).toEqual([{ ...entry, codeCapability: "unknown" }]);
 });
 
-test("catalogue and queue model flags are command-specific and reject duplicate values", () => {
+test("model help lists catalogue and queue flags", () => {
   const help = run(["models", "--help"]);
   expect(help.exitCode).toBe(0);
   for (const flag of ["--refresh", "--json", "--model"]) expect(help.stdout).toContain(flag);
-  for (const args of [
-    ["models", "--account", "--refresh"],
-    ["models", "--cwd", "."],
-    ["models", "--model", "foo/bar"],
-    ["models", "--json", "--json"],
-    ["models", "--refresh", "--refresh"],
-    ["models", "private-input"],
-    ["queue", "--json"],
-    ["queue", "--model="],
-    ["queue", "--model", "foo/bar", "--model", "foo/bar"],
-    ["--refresh"],
-    ["--json"],
-    ["--model", "foo/bar", "--model", "foo/bar"],
-  ]) {
+});
+
+for (const args of [
+  ["models", "--account", "--refresh"],
+  ["models", "--cwd", "."],
+  ["models", "--model", "foo/bar"],
+  ["models", "--json", "--json"],
+  ["models", "--refresh", "--refresh"],
+  ["models", "private-input"],
+  ["queue", "--json"],
+  ["queue", "--model="],
+  ["queue", "--model", "foo/bar", "--model", "foo/bar"],
+  ["--refresh"],
+  ["--json"],
+  ["--model", "foo/bar", "--model", "foo/bar"],
+]) {
+  test(`reject invalid catalogue or queue flags · ${args.join(" ")}`, () => {
     const result = run(args);
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain("private-input");
-  }
-});
+  });
+}
 
-test("preference commands reject invalid inputs before reading the profile or credentials", () => {
-  const { models } = fixture();
-  const id = "openai/gpt-5-mini";
-  for (const args of [
-    ["get"],
-    ["set", id],
-    ["set", "--account"],
-    ["get", id, "--account"],
-    ["set", id, "--account", "--refresh"],
-    ["set", id, id, "--account"],
-    ["get", "--account", "--request-id", "K"],
-    ["--request-id", "K"],
-    ["set", "private-input", "--account"],
-    ["set", "provider/model-batch", "--account"],
-    ["set", id, "--account", "--request-id", "invalid/key"],
-    ["set", id, "--account", "--request-id", "K", "--request-id", "L"],
-    ["set", id, "--account", "--account"],
-    ["get", "--account", "--json", "--json"],
-  ]) {
+const id = "openai/gpt-5-mini";
+for (const args of [
+  ["get"],
+  ["set", id],
+  ["set", "--account"],
+  ["get", id, "--account"],
+  ["set", id, "--account", "--refresh"],
+  ["set", id, id, "--account"],
+  ["get", "--account", "--request-id", "K"],
+  ["--request-id", "K"],
+  ["set", "private-input", "--account"],
+  ["set", "provider/model-batch", "--account"],
+  ["set", id, "--account", "--request-id", "invalid/key"],
+  ["set", id, "--account", "--request-id", "K", "--request-id", "L"],
+  ["set", id, "--account", "--account"],
+  ["get", "--account", "--json", "--json"],
+]) {
+  test(`reject preference flags before loading credentials · ${args.join(" ")}`, () => {
+    const { models } = fixture();
     const result = models(...args);
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain("private-input");
     expect(result.stderr).not.toContain("Invalid JSON");
-  }
+  });
+}
+
+test("valid preferences load the profile and help works with invalid settings", () => {
+  const { models } = fixture();
   for (const args of [["get"], ["set", id], ["set", id, "--request-id", "K"]]) {
     const result = models(...args, "--account", "--json");
     expect(result.exitCode).toBe(1);
