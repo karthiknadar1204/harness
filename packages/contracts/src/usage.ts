@@ -5,9 +5,8 @@ export const usagePurposeSchema = z.enum(["coding", "plan", "summary", "learning
 export type UsagePurpose = z.infer<typeof usagePurposeSchema>;
 
 export function usagePurpose(callId: string, purpose: string): UsagePurpose {
-  if (/^delegate-[0-9a-f]{64}$/.test(callId)) return "delegation";
-  if (/^review-[0-9a-f]{64}$/.test(callId)) return "learning";
-  if (callId.startsWith("summary-")) return "summary";
+  if (purpose === "context" && /^delegate-[0-9a-f]{64}$/.test(callId)) return "delegation";
+  if (purpose === "answer" && /^review-[0-9a-f]{64}$/.test(callId)) return "learning";
   return purpose === "plan" ? "plan" : "coding";
 }
 

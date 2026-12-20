@@ -1,6 +1,6 @@
 import { generationStatusSchema } from "@repo/contracts/generations";
 import { type UsageFilter, type usageRange, usageReportSchema } from "@repo/contracts/usage";
-import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AccountDatabase } from "../client.ts";
 import { operationAttempts, operations } from "../schema/operations.ts";
 import { generations } from "../schema/usage.ts";
@@ -8,12 +8,18 @@ import { generationStatuses } from "../usage.ts";
 
 type Scope = UsageFilter & ReturnType<typeof usageRange> & { userId: string };
 
-function period({ userId, from, to }: Scope) {
+type ReceiptScope = Scope | { userId: string };
+
+function period(scope: ReceiptScope) {
   return and(
-    eq(operations.userId, userId),
+    eq(operations.userId, scope.userId),
     eq(operations.kind, "model-call"),
-    sql`${operations.createdAt} >= (${from}::date::timestamp AT TIME ZONE 'UTC')`,
-    sql`${operations.createdAt} < ((${to}::date + 1)::timestamp AT TIME ZONE 'UTC')`,
+    "from" in scope
+      ? sql`${operations.createdAt} >= (${scope.from}::date::timestamp AT TIME ZONE 'UTC')`
+      : undefined,
+    "to" in scope
+      ? sql`${operations.createdAt} < ((${scope.to}::date + 1)::timestamp AT TIME ZONE 'UTC')`
+      : undefined,
   );
 }
 
@@ -24,20 +30,50 @@ function selection({ model, purpose }: Scope) {
   );
 }
 
-export async function pendingUsage(db: AccountDatabase, scope: Scope) {
-  const rows = await generationStatuses(db)
-    .where(
-      and(
-        period(scope),
-        selection(scope),
-        isNull(generations.chargedUsd),
-        isNotNull(generations.generationId),
-        sql`(${operations.status} <> 'running' OR ${operationAttempts.leaseUntil} <= now())`,
+export async function claimPendingUsage(db: AccountDatabase, scope: ReceiptScope) {
+  return db.transaction(async (tx) => {
+    const candidates = tx
+      .select({ id: operations.id })
+      .from(operations)
+      .innerJoin(generations, eq(generations.operationId, operations.id))
+      .innerJoin(
+        operationAttempts,
+        and(
+          eq(operationAttempts.operationId, operations.id),
+          eq(operationAttempts.attempt, operations.attempt),
+        ),
+      )
+      .where(
+        and(
+          period(scope),
+          "from" in scope ? selection(scope) : undefined,
+          isNull(generations.chargedUsd),
+          isNotNull(generations.generationId),
+          sql`(${operations.status} <> 'running' OR ${operationAttempts.leaseUntil} <= now())`,
+          sql`(${generations.receiptCheckedAt} IS NULL OR ${generations.receiptCheckedAt} < now() - interval '15 seconds')`,
+        ),
+      )
+      .orderBy(
+        sql`${generations.receiptCheckedAt} ASC NULLS FIRST`,
+        desc(operations.createdAt),
+        desc(operations.id),
+      )
+      .limit(4)
+      .for("update", { of: generations, skipLocked: true });
+    const claimed = await tx
+      .update(generations)
+      .set({ receiptCheckedAt: sql`now()` })
+      .where(inArray(generations.operationId, candidates))
+      .returning({ id: generations.operationId });
+    if (!claimed.length) return [];
+    const rows = await generationStatuses(tx).where(
+      inArray(
+        operations.id,
+        claimed.map((r) => r.id),
       ),
-    )
-    .orderBy(desc(operations.createdAt), desc(operations.id))
-    .limit(4);
-  return rows.map((row) => generationStatusSchema.parse(row));
+    );
+    return rows.map((row) => generationStatusSchema.parse(row));
+  });
 }
 
 const totals = sql`jsonb_build_object(

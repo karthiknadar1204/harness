@@ -22,7 +22,8 @@ test("historical request keys identify reviews and delegated calls", () => {
   const hash = "a".repeat(64);
   expect(usagePurpose(`review-${hash}`, "answer")).toBe("learning");
   expect(usagePurpose(`delegate-${hash}`, "context")).toBe("delegation");
-  expect(usagePurpose(`summary-${hash}`, "context")).toBe("summary");
+  expect(usagePurpose("summary-fix", "answer")).toBe("coding");
+  expect(usagePurpose(`delegate-${hash}`, "answer")).toBe("coding");
   expect(usagePurpose("ordinary", "context")).toBe("coding");
   expect(usagePurpose("ordinary", "plan")).toBe("plan");
 });

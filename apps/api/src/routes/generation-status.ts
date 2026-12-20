@@ -19,7 +19,7 @@ export function generationStatusRoutes(
   const routes = new Hono();
   const reconcile = generationSettlement(db, gateway);
   const base = "/generations/:callId";
-  routes.route("/", usageRoutes(auth, db, reconcile));
+  routes.route("/", usageRoutes(auth, db, gateway ? reconcile : null));
   const user = requireUser(auth);
   async function lookup(userId: string, rawId: string, digest: string | undefined) {
     const id = operationKeySchema.safeParse(rawId);

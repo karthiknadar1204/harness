@@ -36,6 +36,7 @@ export const generations = pgTable(
     currency: varchar("currency", { length: 3 }).notNull(),
     reservedUsd: numeric("reserved_usd").notNull(),
     chargedUsd: numeric("charged_usd"),
+    receiptCheckedAt: timestamp("receipt_checked_at", { withTimezone: true }),
     usage: jsonb("usage").$type<Usage>(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

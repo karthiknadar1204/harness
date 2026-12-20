@@ -106,6 +106,7 @@ export async function assess(options: Options) {
       modelId,
       mode: "ask",
       purpose: "answer",
+      activity: "learning",
       messages: [
         { role: "system", content: assessmentInstructions },
         { role: "user", content },

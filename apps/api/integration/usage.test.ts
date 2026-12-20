@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { migrateAccounts } from "@repo/account-db/migrations";
 import { finishGeneration, reserveGeneration, settleCharge } from "@repo/account-db/usage";
-import { pendingUsage } from "@repo/account-db/usage-report";
+import { claimPendingUsage } from "@repo/account-db/usage-report";
 import { generationRequestSchema, type Usage } from "@repo/contracts/generations";
 import { type UsagePurpose, usageReportSchema } from "@repo/contracts/usage";
 import { createApp } from "../src/app.ts";
@@ -146,7 +146,7 @@ test("UTC reports count a receipt once across sessions and separate pending and 
     reconciled: 0,
   });
   expect(
-    (await pendingUsage(db, { userId: id, ...dates, purpose: "learning" })).map((r) =>
+    (await claimPendingUsage(db, { userId: id, ...dates, purpose: "learning" })).map((r) =>
       String(r.callId),
     ),
   ).toEqual(["lesson"]);
@@ -212,6 +212,26 @@ test("UTC reports count a receipt once across sessions and separate pending and 
     calls: 1,
     costUsd: "0.4",
   });
+});
+
+test("concurrent refreshes claim disjoint receipts and retry unavailable ones after other calls", async () => {
+  const { user } = await signIn("pending-receipts");
+  const scope = { userId: user.id, ...dates };
+  for (let i = 0; i < 9; i++) {
+    const call = await reserve(user.id, `receipt-${i}`, model, "coding", "2024-03-01T00:00:00Z");
+    await call.finish({ ...receipt, costUsd: null });
+  }
+  const groups = await Promise.all([claimPendingUsage(db, scope), claimPendingUsage(db, scope)]);
+  expect(groups.map((g) => g.length)).toEqual([4, 4]);
+  const last = await claimPendingUsage(db, { userId: user.id });
+  expect(last).toHaveLength(1);
+  expect(new Set([...groups.flat(), ...last].map((r) => r.callId)).size).toBe(9);
+  expect(await claimPendingUsage(db, scope)).toEqual([]);
+  await db.$client.query(
+    "UPDATE generations SET receipt_checked_at=now() - interval '1 minute' WHERE operation_id IN (SELECT id FROM operations WHERE user_id=$1)",
+    [user.id],
+  );
+  expect(await claimPendingUsage(db, scope)).toHaveLength(4);
 });
 
 test("totals include every generation beyond the recent request and legacy usage limits", async () => {

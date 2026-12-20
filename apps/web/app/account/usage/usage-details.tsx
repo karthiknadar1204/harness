@@ -54,7 +54,7 @@ function Overview({ totals }: { totals: UsageTotals }) {
           <strong>Reconciled</strong>
           <span>
             {number(totals.reconciled)}{" "}
-            {totals.reconciled === 1 ? "late receipt" : "late receipts"} ·{" "}
+            {totals.reconciled === 1 ? "request" : "requests"} ·{" "}
             {usd(totals.adjustmentUsd)} included in verified cost
           </span>
         </div>

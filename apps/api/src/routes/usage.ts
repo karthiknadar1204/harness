@@ -1,6 +1,6 @@
 import type { AccountDatabase } from "@repo/account-db";
 import { listUsage } from "@repo/account-db/usage";
-import { pendingUsage, usageReport } from "@repo/account-db/usage-report";
+import { claimPendingUsage, usageReport } from "@repo/account-db/usage-report";
 import type { Auth } from "@repo/auth";
 import { usageFilterSchema, usageRange } from "@repo/contracts/usage";
 import { Hono } from "hono";
@@ -10,19 +10,20 @@ import type { generationSettlement } from "../services/settlement.ts";
 export function usageRoutes(
   auth: Auth,
   db: AccountDatabase,
-  reconcile: ReturnType<typeof generationSettlement>,
+  reconcile: ReturnType<typeof generationSettlement> | null,
 ) {
   const routes = new Hono();
   const user = requireUser(auth);
+  async function refresh(scope: Parameters<typeof claimPendingUsage>[1]) {
+    if (!reconcile) return;
+    const pending = await claimPendingUsage(db, scope);
+    await Promise.all(pending.map((row) => reconcile(scope.userId, row)));
+  }
+
   routes.get("/usage", user, async (c) => {
     const userId = c.var.user.id;
-    const generations = await listUsage(db, userId);
-    const pending = generations
-      .filter((row) => row.generationId && row.status !== "running" && row.usage?.costUsd == null)
-      .slice(0, 4);
-    const updated = await Promise.all(pending.map((row) => reconcile(userId, row)));
-    const changes = new Map(updated.map((row) => [row.callId, row]));
-    return c.json({ generations: generations.map((row) => changes.get(row.callId) ?? row) });
+    await refresh({ userId });
+    return c.json({ generations: await listUsage(db, userId) });
   });
   routes.get("/usage/report", user, async (c) => {
     const params = new URL(c.req.url).searchParams;
@@ -39,8 +40,7 @@ export function usageRoutes(
     }
     const userId = c.var.user.id;
     const scope = { ...filter.data, ...range, userId };
-    const pending = await pendingUsage(db, scope);
-    await Promise.all(pending.map((row) => reconcile(userId, row)));
+    await refresh(scope);
     return c.json(await usageReport(db, scope));
   });
   return routes;
