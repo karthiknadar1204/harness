@@ -131,6 +131,8 @@ export function prepareCopies(
     return copies(workspace, turns, selection, independent);
   } catch (error) {
     if (error instanceof CopyError) throw error;
-    throw new CopyError("Cannot safely inspect the working tree, index or verification inputs.");
+    throw new CopyError("Cannot safely inspect the working tree, index or verification inputs.", {
+      cause: error,
+    });
   }
 }
