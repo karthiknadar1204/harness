@@ -6,7 +6,8 @@ import { join, resolve } from "node:path";
 import { commandEventsSchema } from "@repo/contracts/events";
 import { fingerprint } from "@repo/contracts/operations";
 
-const executable = resolve(import.meta.dir, "../../cli/dist/harness");
+const executable =
+  process.env.HARNESS_E2E_CLI ?? resolve(import.meta.dir, "../../cli/dist/harness");
 
 export type Terminal = Awaited<ReturnType<typeof createTerminal>>;
 

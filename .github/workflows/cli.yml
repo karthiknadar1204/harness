@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -71,6 +72,12 @@ jobs:
           bun-version: 1.3.3
       - run: bun install --frozen-lockfile
       - run: bun run test:integration
+      - name: Install a locally signed release candidate for account tests
+        run: |
+          bun run release:build
+          version=$(bun -p 'require("./apps/cli/package.json").version')
+          bash scripts/release/test-install.sh "$version" "$RUNNER_TEMP/harness-bin"
+          echo "HARNESS_E2E_CLI=$RUNNER_TEMP/harness-bin/harness" >> "$GITHUB_ENV"
       - name: Install Chromium and desktop keyring
         working-directory: apps/api
         run: |
