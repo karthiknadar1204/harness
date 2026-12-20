@@ -167,7 +167,14 @@ def smoke(home, source, version, origin):
         require("credential store" in command(["logout"], "", 1), "Unexpected logout")
     else:
         require("Not signed in" in signed_out, "Unexpected account state")
-        require("Cannot reach" in login, "Unexpected offline login")
+        require(
+            login.strip()
+            in {
+                "Error: Cannot reach the Harness account service. Check HARNESS_URL and your connection.",
+                "Error: The Harness account service timed out.",
+            },
+            "Login did not report an unreachable service or a request timeout",
+        )
         require("Already signed out" in run("logout"), "Unexpected saved credentials")
 
     require("--trust-root" in command(["exec", "-"], "/status\n", 1), "Trust bypassed")
