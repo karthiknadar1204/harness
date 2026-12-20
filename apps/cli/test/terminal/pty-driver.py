@@ -79,6 +79,8 @@ def drive(actions):
             receive(0.02)
         while receive(0):
             pass
+        if child.returncode == -signal.SIGKILL and actions[-1].get("signal") == "SIGKILL":
+            return 128 + signal.SIGKILL
         if termios.tcgetattr(slave) != original:
             raise RuntimeError("CLI did not restore the terminal settings")
         if output.rfind(b"\x1b[?2004h") > output.rfind(b"\x1b[?2004l"):

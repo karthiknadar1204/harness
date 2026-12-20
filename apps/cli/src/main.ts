@@ -18,7 +18,13 @@ async function main(args: string[]): Promise<number> {
 
   if (command.kind === "start") {
     const { start } = await import("./startup.ts");
-    return start(command.cwd, command.account, command.provider, command.context ?? false);
+    return start(
+      command.cwd,
+      command.account,
+      command.provider,
+      command.context ?? false,
+      command.resume,
+    );
   }
   if (command.kind === "provider") {
     const { profile } = await loadSettings();

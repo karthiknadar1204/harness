@@ -27,6 +27,19 @@ type Request = {
 type Step = { state: CommandState; events: CommandEvents };
 
 const modes = { ask: "Ask", plan: "Plan", code: "Code" } satisfies Record<AgentMode, string>;
+export const historyHelp = [
+  "  /sessions [page]             List conversations for this project and account",
+  "  /open <id>                   Reopen a conversation without running pending work",
+  "  /pending                     Inspect incomplete operations and approval requests",
+  "  /dismiss <review-id>         Clear an interrupted approval reminder",
+  "  /search [--page N] <text>    Search filtered titles and messages locally",
+  "  /history [page]              Read recent messages and their entry IDs",
+  "  /history <entry-id> [page]   Read one entry in pages of up to 2 KiB",
+  "  /fork                        Continue a new branch without inheriting approvals",
+  "  /export [md|json|jsonl] [filename] [start:end]   Preview and save a private copy",
+  "                               JSONL ranges are inclusive and start at 1",
+  "  /delete [id]                 Review local deletion of the active or selected conversation",
+].join("\n");
 const commands = {
   help: "/help           Show these commands",
   status: "/status         Show project, account, model and context limits",
@@ -118,7 +131,15 @@ export function runCommand({ context, state, input, requestId }: Request): Step 
     case "/help":
       return message(
         "help",
-        ["Commands", ...Object.values(commands), "", ...tools].join("\n"),
+        [
+          "Commands",
+          ...Object.values(commands),
+          "",
+          "Conversation history",
+          historyHelp,
+          "",
+          ...tools,
+        ].join("\n"),
         success,
         state,
       );

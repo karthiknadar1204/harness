@@ -11,6 +11,7 @@ import { maxPromptLength, type OperationKey, operationKeySchema } from "@repo/co
 import type { EditMessage, PendingEdit, PendingTool, ToolResult } from "@repo/tools";
 import { CopyError } from "@repo/verify";
 import { type Controller, ConversationChanged } from "../commands/registry.ts";
+import { historyAction, historyQuery } from "../commands/resume.ts";
 import { toolName } from "../commands/tools.ts";
 import { generationError, modeLabel, renderResult } from "../render/command.ts";
 import { diagnostic } from "../render.ts";
@@ -22,7 +23,7 @@ import { type StopCode, terminalSignals } from "./signals.ts";
 import { renderTool } from "./tool-result.ts";
 import { selection, verify } from "./verification.ts";
 
-export async function runTerminal(controller: Controller, initial: CommandState) {
+export async function runTerminal(controller: Controller, initial: CommandState, welcome: string) {
   const tui = new TuiMainScreen(new ProcessTerminal(), false, controller.directory);
   const transcript = new Container();
   const controls = new Container();
@@ -125,6 +126,7 @@ export async function runTerminal(controller: Controller, initial: CommandState)
 
   async function review(action: Review, signal: AbortSignal): Promise<Choice> {
     if (signal.aborted || closing) return "cancel";
+    const finishReview = controller.sessions.track(state, action);
     const choice = Promise.withResolvers<Choice>();
     const panel = approvalPanel(action, choice.resolve);
     const cancelled = () => choice.resolve("cancel");
@@ -135,6 +137,7 @@ export async function runTerminal(controller: Controller, initial: CommandState)
     tui.requestRender();
     const answer = await choice.promise;
     signal.removeEventListener("abort", cancelled);
+    if (!closing) finishReview?.();
     return answer;
   }
 
@@ -297,6 +300,44 @@ export async function runTerminal(controller: Controller, initial: CommandState)
     edit();
   }
 
+  async function manageHistory(input: string, signal: AbortSignal) {
+    try {
+      await controller.verifySession();
+      if (closing || signal.aborted) return;
+      if (historyQuery(input)) {
+        const key = operationKeySchema.parse(crypto.randomUUID());
+        const events = controller.sessions.read(state, input, key);
+        const text = renderResult(events[1], controller.inference());
+        append(events[2].exitCode === 0 ? text : warning(text));
+        return;
+      }
+      const action = controller.sessions.change(state, input);
+      if (action.respond) {
+        const choice = await review(action.review, signal);
+        if (closing) return;
+        if (choice === "approve") await controller.verifySession();
+        const text = action.respond(signal.aborted ? "cancel" : choice);
+        if (action.review.tool === "delete" && choice === "approve") {
+          transcript.clear();
+          reload();
+        }
+        append(safeText(text));
+      } else {
+        if (state.conversationId !== action.state.conversationId) transcript.clear();
+        state = action.state;
+        editor = promptEditor(tui, controller.history(state), submit);
+        append(safeText(action.text));
+      }
+    } catch (error) {
+      if (!closing) {
+        reload();
+        append(warning(diagnostic(error)));
+      }
+    } finally {
+      if (!closing) edit();
+    }
+  }
+
   function submit(input: string) {
     if (closing || work || !input.trim()) return;
     try {
@@ -304,6 +345,11 @@ export async function runTerminal(controller: Controller, initial: CommandState)
         append(warning(`Enter at most ${maxPromptLength} characters without NUL bytes.`));
         tui.requestRender();
         return;
+      }
+      if (historyAction(input) || historyQuery(input)) {
+        const abort = new AbortController();
+        progress("Loading conversation history");
+        return track(abort, manageHistory(input, abort.signal));
       }
       if (toolName(input)) return beginTool(input);
       const key = operationKeySchema.parse(crypto.randomUUID());
@@ -323,6 +369,7 @@ export async function runTerminal(controller: Controller, initial: CommandState)
   }
 
   tui.addChild(transcript);
+  if (welcome) append(safeText(welcome));
   tui.addChild(controls);
   tui.addInputListener((data) => {
     if (closing) return { consume: true };

@@ -26,12 +26,14 @@ import {
 import { startEdit } from "@repo/tools";
 import { CopyError, prepareVerification } from "@repo/verify";
 import { registerWorkspace, type Workspace } from "@repo/workspace";
+import { verifiedSession } from "../auth/session.ts";
 import { modelSource } from "../model-source.ts";
 import type { loadSettings } from "../settings.ts";
 import { contextCommand } from "../terminal/references.ts";
 import { artifactCommand } from "./artifacts.ts";
 import { diffCommand } from "./edits.ts";
 import { type ProviderChoice, resolveProvider } from "./provider.ts";
+import { historyAction, historyQuery, sessionCommands } from "./resume.ts";
 import { localTools, toolName } from "./tools.ts";
 import { usageReport } from "./usage.ts";
 
@@ -76,6 +78,7 @@ export async function openController({
     protectedRoots: [settings.stateDir, settings.configDir, cacheDirectory()],
   };
   const tool = localTools(db, tools);
+  const sessions = sessionCommands(db, tools, settings.stateDir);
   const context: CommandContext = {
     project: basename(root) || root,
     root,
@@ -89,6 +92,10 @@ export async function openController({
 
   const inference = choice ? { kind: choice.kind, modelId: choice.modelId, withContext } : null;
   function execute(input: string, key: OperationKey, expected: CommandState | null) {
+    if (historyQuery(input) || historyAction(input)) {
+      const state = expected ?? readCommandState(db);
+      return { state, events: sessions.read(state, input, key) };
+    }
     const unattended = toolName(input);
     const result = unattended
       ? commitCommand(db, {
@@ -158,7 +165,7 @@ export async function openController({
       key,
       result.kind === "conflict"
         ? "Request ID conflict. This key was used for different input."
-        : "The seven-day retry window for this request expired.",
+        : "The seven-day retry window expired or the conversation was deleted.",
     );
     return { events, state: expected };
   }
@@ -177,6 +184,15 @@ export async function openController({
 
   return {
     execute,
+    sessions,
+    async verifySession() {
+      if (!account) return;
+      const active = (await verifiedSession(profile)).account;
+      if (active.userId !== account.userId || active.origin !== account.origin)
+        throw new ConversationChanged(
+          "Account changed. Restart Harness with the original account.",
+        );
+    },
     inference: () => inference,
     usage: (state: CommandState, signal: AbortSignal) =>
       usageReport(db, state.conversationId, provider, signal),

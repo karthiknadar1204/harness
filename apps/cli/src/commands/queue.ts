@@ -87,7 +87,7 @@ export async function queueTurn(command: QueueCommand) {
       case "conflict":
         throw new Error("Request ID conflict. This key was used for different input.");
       case "expired":
-        throw new Error("The retry window for this request expired.");
+        throw new Error("The retry window expired or the conversation was deleted.");
       case "not-found":
         throw new Error("Conversation not found in this journal.");
       case "created":

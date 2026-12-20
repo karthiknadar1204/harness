@@ -13,7 +13,7 @@ export type Review =
   | PendingTool["review"]
   | PendingEdit["review"]
   | {
-      tool: "verify" | "repair" | "install";
+      tool: "verify" | "repair" | "install" | "delete" | "export";
       root: string;
       cwd: string;
       network: boolean;

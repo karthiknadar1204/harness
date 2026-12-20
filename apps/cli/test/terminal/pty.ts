@@ -10,7 +10,7 @@ type Action =
   | { send: string }
   | { expect: string }
   | { columns: number }
-  | { signal: "SIGTERM" | "SIGHUP" }
+  | { signal: "SIGTERM" | "SIGHUP" | "SIGKILL" }
   | { write: { path: string; text: string } }
   | { exec: string };
 export const exit = [{ send: "/exit\r" }, { expect: "Goodbye." }];

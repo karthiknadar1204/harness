@@ -140,7 +140,7 @@ async function signOut(page: Page, terminal: Terminal) {
   await page.getByRole("button", { name: "Continue with GitHub" }).waitFor();
 }
 
-test("browser approval and fresh CLI logins preserve account-scoped retries across logout", async () => {
+test("browser approval and fresh CLI logins preserve account-scoped retries and private history across logout", async () => {
   const database = await createTestDatabase();
   const cleanup: Array<() => Promise<unknown>> = [database.close];
   try {

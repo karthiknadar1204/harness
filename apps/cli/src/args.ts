@@ -1,8 +1,8 @@
 import { parseArgs } from "node:util";
-
 import { type ModelId, modelIdSchema } from "@repo/contracts/models";
 import { type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import { localProvider } from "@repo/models/provider";
+import { z } from "zod";
 import type { ProviderAction, ProviderChoice } from "./commands/provider.ts";
 
 export type AccountAction = "login" | "whoami" | "logout";
@@ -48,7 +48,14 @@ export type Command =
   | { kind: "version" }
   | { kind: "account"; action: AccountAction }
   | { kind: "provider"; action: ProviderAction }
-  | { kind: "start"; cwd: string; account: boolean; provider?: ProviderChoice; context?: boolean };
+  | {
+      kind: "start";
+      cwd: string;
+      account: boolean;
+      provider?: ProviderChoice;
+      context?: boolean;
+      resume: string | null;
+    };
 
 const providerOptions = {
   context: { type: "boolean" },
@@ -250,7 +257,11 @@ export function parseCommand(args: string[]): Command {
   if (values.help) return { kind: "help" };
   if (values.version) return { kind: "version" };
   rejectDuplicates(tokens);
-  if (positionals.length > 0) {
+  const resume = positionals[0] === "resume";
+  const id = positionals[1];
+  if (resume && (positionals.length > 2 || (id !== undefined && !z.uuid().safeParse(id).success)))
+    throw new Error("Use harness resume [conversation-id].");
+  if (positionals.length > 0 && !resume) {
     const [action] = positionals;
     if (action !== "login" && action !== "whoami" && action !== "logout") {
       throw new Error("Unknown command.");
@@ -263,6 +274,7 @@ export function parseCommand(args: string[]): Command {
   if (values.cwd === "") throw new Error("--cwd requires a directory.");
   return {
     kind: "start",
+    resume: resume ? (id ?? "list") : null,
     cwd: values.cwd ?? process.cwd(),
     ...selection(values),
     context: values.context ?? false,

@@ -17,6 +17,7 @@ export async function start(
   managed: boolean,
   provider: ProviderChoice | undefined,
   withContext: boolean,
+  resume: string | null,
 ): Promise<number> {
   const settings = await loadSettings();
   const workspace = await discoverWorkspace(cwd);
@@ -41,10 +42,11 @@ export async function start(
     provider,
     withContext,
   });
-  const state = controller.readState();
+  const state =
+    resume && resume !== "list" ? controller.sessions.resume(resume, null) : controller.readState();
   const { profile, mode } = controller.status(state);
   const header = renderProject({ workspace, git, profile, mode });
   const { runTerminal } = await import("./terminal/app.ts");
   process.stdout.write(header);
-  return await runTerminal(controller, state);
+  return await runTerminal(controller, state, controller.sessions.welcome(resume, state));
 }

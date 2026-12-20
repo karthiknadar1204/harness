@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { AgentMode } from "@repo/agent";
+import { type AgentMode, historyHelp } from "@repo/agent";
 import type { GitStatus, Workspace } from "@repo/workspace";
 import { version } from "../package.json";
 
@@ -12,6 +12,9 @@ Confirm your project to open the interactive terminal.
 Use /help, /status, /model, /mode, /usage, /new or /exit.
 Enter submits, Ctrl+J adds a line, ↑ recalls history and Ctrl+C cancels.
 Ctrl+D exits an empty prompt. Inputs and results are saved locally.
+
+  harness resume [id]          Reopen project history with optional --account and provider flags
+${historyHelp}
 
 Interactive tools use paths relative to the confirmed project root.
   /read <path>                 Read a text file up to 64 KiB in any mode

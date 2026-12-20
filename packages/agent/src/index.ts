@@ -1,5 +1,5 @@
 export { disabledReason, type ModelContext, resolveModel } from "./catalogue.ts";
-export { type CommandContext, commandStatus, runCommand } from "./controller.ts";
+export { type CommandContext, commandStatus, historyHelp, runCommand } from "./controller.ts";
 export { commandEvents, failedCommand, stopEvents } from "./events.ts";
 export { createSubmission, type Submission } from "./identity.ts";
 export { type InferenceBudget, inferenceBudget } from "./limits.ts";

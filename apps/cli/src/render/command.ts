@@ -26,7 +26,7 @@ const generationErrors = {
   unavailable: "Inference unavailable. Check the provider and selected model.",
   denied: "Generation denied. Check model access and account limits.",
   conflict: "Request ID conflict. This key was used for different input.",
-  expired: "The retry window for this request expired.",
+  expired: "The retry window expired or the conversation was deleted.",
   stale:
     "Unable to verify current source ranges. Review /context and ask again with a new request ID.",
   repeated: "Stopped a repeated inspection with unchanged evidence.",
