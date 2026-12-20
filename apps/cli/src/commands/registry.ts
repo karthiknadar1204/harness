@@ -35,6 +35,7 @@ import { contextCommand } from "../terminal/references.ts";
 import { artifactCommand } from "./artifacts.ts";
 import { compactCommand, compactReplay, invalidCompact } from "./context.ts";
 import { diffCommand } from "./edits.ts";
+import { memoryCommand, memoryRequest } from "./memory.ts";
 import { navigation } from "./navigation.ts";
 import { type ProviderChoice, resolveProvider } from "./provider.ts";
 import { historyAction, historyQuery, sessionCommands } from "./resume.ts";
@@ -110,6 +111,11 @@ export async function openController({
       }
     : null;
   function execute(input: string, key: OperationKey, expected: CommandState | null) {
+    if (memoryRequest.test(input.trim())) {
+      sessions.trust();
+      const state = expected ?? readCommandState(db);
+      return { state, events: memoryCommand(db, tools, state, input, key) };
+    }
     const compact = /^\/compact(?:\s|$)/.test(input.trim());
     if (compact) {
       sessions.trust();
@@ -289,6 +295,7 @@ export async function openController({
       indexedModel = modelId;
       return runContext({
         ...options,
+        scope,
         retrieval,
         modelId,
         selection,

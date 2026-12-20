@@ -21,6 +21,8 @@ const commandSchema = z.enum([
   "pending",
   "context",
   "compact",
+  "learning",
+  "memory",
   "diff",
   "logs",
   "report",

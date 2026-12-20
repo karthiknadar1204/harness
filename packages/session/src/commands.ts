@@ -25,6 +25,7 @@ import { immediate } from "./transaction.ts";
 type Request = {
   key: OperationKey;
   input: string;
+  privateInput?: boolean;
 } & (
   | { execute: (state: CommandState) => { state: CommandState; events: CommandEvents } }
   | { unattended: ToolDecision["tool"]; events: CommandEvents }
@@ -145,9 +146,9 @@ export function commitCommand(db: Database, request: Request): Result {
     const events = validatedEvents(key, result.events);
     const now = Date.now();
     saveState(db, previous, state, now);
-    const withheld = "unattended" in request;
+    const withheld = "unattended" in request || request.privateInput;
     const inputDigest = withheld ? fingerprint({ key, input }) : fingerprint(input);
-    if (withheld) {
+    if ("unattended" in request) {
       if (events[2].outcome !== "error") throw new Error("Unattended tools must be refused.");
       db.run(
         `INSERT INTO tool_decisions (request_id,conversation_id,mode,tool,digest,decision,created_at)

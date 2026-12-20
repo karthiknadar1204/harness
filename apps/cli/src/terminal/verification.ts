@@ -44,6 +44,8 @@ export async function verify(request: Request) {
     progress("Comparing original and edited code");
     const result = await action.respond(decision, setup);
     print(result.text);
+    if (result.learning === "proposed")
+      print("A local lesson is ready. Inspect its evidence with /memory review.");
     if (!model?.withContext) return;
     const next = session.next(result, signal);
     if (!next) return;

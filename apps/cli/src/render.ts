@@ -40,6 +40,10 @@ Context runs save filtered excerpts, inspections and model calls in the local jo
   /compact                     Summarize older exchanges locally without a model call
                                Keep the newest two in full. Originals remain in /history.
   /context [step]              Inspect the local summary or a recorded model request
+  /learning [on|pause|run]     Opt into local reviews of verified fixes
+  /memory review [id]          Review evidence before approving a lesson
+  /memory why                  Explain recall in the latest context request
+  /memory on|off               Control recall independently from learning
 
   login                  Sign in through a browser
   whoami                 Check the current CLI account

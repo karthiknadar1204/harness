@@ -10,6 +10,7 @@ import { type CommandEvents, type CommandState, commandInputSchema } from "@repo
 import { maxPromptLength, type OperationKey, operationKeySchema } from "@repo/contracts/operations";
 import type { EditMessage, PendingEdit, PendingTool, ToolResult } from "@repo/tools";
 import { CopyError } from "@repo/verify";
+import { memoryRequest } from "../commands/memory.ts";
 import { isNavigation } from "../commands/navigation.ts";
 import { type Controller, ConversationChanged } from "../commands/registry.ts";
 import { historyAction, historyQuery } from "../commands/resume.ts";
@@ -286,7 +287,7 @@ export async function runTerminal(controller: Controller, initial: CommandState,
     if (start.command === "new") {
       transcript.clear();
       editor = promptEditor(tui, [], submit);
-    } else editor.addToHistory(input);
+    } else if (!memoryRequest.test(input.trim())) editor.addToHistory(input);
     if (event.type === "models") {
       const picker = modelPicker(event, submit, cancel);
       picking = true;
@@ -297,7 +298,8 @@ export async function runTerminal(controller: Controller, initial: CommandState,
       return;
     }
     const result = renderResult(event, controller.inference());
-    append(`${promptLabel(input)}${finish.exitCode === 0 ? result : warning(result)}\n`);
+    const label = /^\/memory edit\s/.test(input.trim()) ? "/memory edit" : input;
+    append(`${promptLabel(label)}${finish.exitCode === 0 ? result : warning(result)}\n`);
     edit();
   }
 
