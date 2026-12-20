@@ -1,6 +1,6 @@
 import type { ContextSummary } from "@repo/contracts/summaries";
 import { sourceStatus, type ToolWorkspace } from "@repo/tools";
-import { userNotes } from "./summary.ts";
+import { standingInstruction, userNotes } from "./summary.ts";
 
 type Repair = {
   changed: ContextSummary["changed"];
@@ -32,7 +32,7 @@ export function continuity(input: {
   requests: { user: string; keep: boolean }[];
 }) {
   const { workspace, summary, repair, requests } = input;
-  const constraints = new Set(summary?.constraints);
+  const constraints = new Set(summary?.constraints.filter(standingInstruction));
   const decisions = new Set(summary?.decisions);
   let next = summary?.next ?? "";
   for (const request of requests) {
