@@ -21,6 +21,7 @@ export {
   readProposal,
   recordContextStep,
 } from "./context.ts";
+export { repairEvidence } from "./continuity.ts";
 export { type AccountScope, openAccountJournal, openJournal } from "./db.ts";
 export { recordDecision, type ToolDecision } from "./decisions.ts";
 export { listEvents } from "./events.ts";
@@ -63,6 +64,14 @@ export { requireCurrentConversation, resumeConversation } from "./resume.ts";
 export { prepareDeletion } from "./retention.ts";
 export { beginReview, dismissReview, pendingReviews } from "./reviews.ts";
 export { searchHistory } from "./search.ts";
+export {
+  compactContext,
+  eligibleSummaryCount,
+  latestSummaryScope,
+  readSummary,
+  type SummaryRecord,
+  type SummaryScope,
+} from "./summaries.ts";
 export type { HistoryEntry } from "./transcript.ts";
 export {
   appendGeneration,
