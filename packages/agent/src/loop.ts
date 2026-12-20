@@ -359,7 +359,7 @@ async function inspectTurn(
       } catch {
         if (++corrections > 1) return stop(key, "invalid_response", "invalid response");
         correction =
-          "The previous response failed validation. Follow the required JSON format exactly. Include content for every required field. Put line numbers only in references, never in the prose.";
+          "The previous response failed validation. Use repository paths without a leading slash or ./, for example package.json. Follow the JSON schema and include all required fields. Put line numbers only in references, never in the prose.";
         continue;
       }
       if ("answer" in decision) {

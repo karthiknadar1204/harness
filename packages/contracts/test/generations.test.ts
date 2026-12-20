@@ -80,6 +80,18 @@ test("stream receipts distinguish zero, missing costs, invalid token counts and 
   ).toBe(true);
 });
 
+test("structured inspection paths match workspace-relative reads and root listings", () => {
+  const read = { tool: "read", path: "package.json", start: 1, end: 200 };
+  const listing = { tool: "list", path: "." };
+  for (const format of ["inspect", "review-or-inspect", "code-or-inspect"] as const) {
+    const schema = inspectionFormats[format];
+    expect(schema.safeParse({ result: { actions: [listing, read] } }).success).toBe(true);
+    for (const path of ["/package.json", "./package.json", "../src/x", "a/../x", "C:\\src\\x"]) {
+      expect(schema.safeParse({ result: { actions: [{ ...read, path }] } }).success).toBe(false);
+    }
+  }
+});
+
 test("structured inspection requests admit bounded read-only proposals and answers at the appropriate stage", () => {
   const read = { tool: "read", path: "src/cart.js", start: 1, end: 20 };
   const inspect = { result: { actions: [read] } };

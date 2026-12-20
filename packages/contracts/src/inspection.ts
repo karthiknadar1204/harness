@@ -12,15 +12,17 @@ export const inspectionFormatSchema = z.enum([
   "code",
 ]);
 export type InspectionFormat = z.infer<typeof inspectionFormatSchema>;
-const path = z.string();
+const relativePath = /[^./\\:][^/\\:]*(?:\/[^./\\:][^/\\:]*)*/.source;
+const path = z.string().regex(new RegExp(`^${relativePath}$`));
+const scope = z.string().regex(new RegExp(`^(?:\\.|${relativePath})/?$`));
 const line = z.number().int().min(1).max(65536);
 const range = { path, start: line, end: line };
 const action = z.union([
   z.strictObject({ tool: z.literal("read"), ...range }),
-  z.strictObject({ tool: z.literal("search"), path, query: z.string() }),
+  z.strictObject({ tool: z.literal("search"), path: scope, query: z.string() }),
   z.strictObject({ tool: z.enum(["definition", "references"]), path, line, column: line }),
   z.strictObject({ tool: z.literal("diagnostics"), path }),
-  z.strictObject({ tool: z.literal("list"), path }),
+  z.strictObject({ tool: z.literal("list"), path: scope }),
   z.strictObject({ tool: z.literal("git-status") }),
 ]);
 const inspect = z.strictObject({ actions: z.array(action).min(1).max(4) });

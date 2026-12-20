@@ -55,7 +55,7 @@ export function instructions(
           'To inspect, return {"actions":[...]} with 1-4 actions from these exact shapes.',
           ...examples.map((action) => JSON.stringify(action)),
         ]),
-    "Use root-relative paths, 1-based lines and columns, inclusive ranges and literal case-sensitive search. Maps and TypeScript locations are candidates only. Read source before citing or editing. Trace callers and matching tests. Partial results cannot establish absence.",
+    "Paths like src/file.ts, no / or ./ prefix. Use 1-based lines and columns, inclusive ranges and literal case-sensitive search. Maps and TS locations are leads only. Read before citing or editing. Trace callers and tests. Partial results cannot prove absence.",
     review
       ? reviewInstructions
       : plan
